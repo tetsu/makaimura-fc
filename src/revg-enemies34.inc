@@ -64,27 +64,28 @@ ok_popup = 13                   ; Score popup
 ok_disc = 14                    ; 200 / 500 pt disc
 ok_trigger = 15                 ; Hidden armor / 10,000 pt trigger
 ok_key = 16                     ; Stage Boss Key + 181F clear sequence
-ok_kinds = 17
+ok_magician = 17                ; Magician ($07): appears above Section 2 rocks after 15 hits
+ok_kinds = 18
 
 ; Per-kind tables (docs/revision-g-late-enemy-behaviour.md).
-;                 -  pig bat dev fly arr zom pil fir drg sht itm bom pop dsc trg key
-ok_hp:     .byte  0,  0,  0,  0,  0,  2,  0,  3, $ff, 5,  0,  0,  0,  0,  0,  0,  0
-ok_points: .byte  0,  1,  1,  1,  1, 10,  2,  1,  0,  2,  0,  0,  0,  0,  0,  0,  0
-ok_sx:     .byte  0, 12, 12, 12, 12, 10, 12, 12, 12, 12,  0,  0,  0,  0,  0,  0,  0
-ok_sylo:   .byte  0,$F0,$F0,$F6,$F8,$F3,$EE,$E8,$F8,$F6,  0,  0,  0,  0,  0,  0,  0
-ok_syhi:   .byte  0, 12,  8, 10,  8, 13, 10, 24,  8, 10,  0,  0,  0,  0,  0,  0,  0
-ok_px:     .byte  0, 10, 10,  9, 10, 16,  9, 18,  8, 17,  6,  0,  0,  0,  0,  0,  0
-ok_pylo:   .byte  0,$F4,$F8,$F6,$F8,$ED,$ED,$D8,$DE,$F5,$F0,  0,  0,  0,  0,  0,  0
-ok_pyhi:   .byte  0, 12,  8, 10,  8, 19, 19, 40, 34, 11, 16,  0,  0,  0,  0,  0,  0
+;                 -  pig bat dev fly arr zom pil fir drg sht itm bom pop dsc trg key mag
+ok_hp:     .byte  0,  0,  0,  0,  0,  2,  0,  3, $ff, 5,  0,  0,  0,  0,  0,  0,  0,  0
+ok_points: .byte  0,  1,  1,  1,  1, 10,  2,  1,  0,  2,  0,  0,  0,  0,  0,  0,  0, 20
+ok_sx:     .byte  0, 12, 12, 12, 12, 10, 12, 12, 12, 12,  0,  0,  0,  0,  0,  0,  0, 12
+ok_sylo:   .byte  0,$F0,$F0,$F6,$F8,$F3,$EE,$E8,$F8,$F6,  0,  0,  0,  0,  0,  0,  0,$F3
+ok_syhi:   .byte  0, 12,  8, 10,  8, 13, 10, 24,  8, 10,  0,  0,  0,  0,  0,  0,  0, 13
+ok_px:     .byte  0, 10, 10,  9, 10, 16,  9, 18,  8, 17,  6,  0,  0,  0,  0,  0,  0, 30
+ok_pylo:   .byte  0,$F4,$F8,$F6,$F8,$ED,$ED,$D8,$DE,$F5,$F0,  0,  0,  0,  0,  0,  0,$E2
+ok_pyhi:   .byte  0, 12,  8, 10,  8, 19, 19, 40, 34, 11, 16,  0,  0,  0,  0,  0,  0, 30
 
 ok_upd_lo:
     .byte <ret_rts, <u_pig, <u_bat, <u_devil, <u_flyer, <u_arremer, <u_zombie
     .byte <u_pillar, <u_fire, <u_dragon, <u_shot, <u_item, <u_boom, <u_popup
-    .byte <u_disc, <u_trigger, <u_key
+    .byte <u_disc, <u_trigger, <u_key, <u_magician
 ok_upd_hi:
     .byte >ret_rts, >u_pig, >u_bat, >u_devil, >u_flyer, >u_arremer, >u_zombie
     .byte >u_pillar, >u_fire, >u_dragon, >u_shot, >u_item, >u_boom, >u_popup
-    .byte >u_disc, >u_trigger, >u_key
+    .byte >u_disc, >u_trigger, >u_key, >u_magician
 
 ; Scheduler simultaneous limits (balanced to arcade pacing):
 ; Stage 3: pig=1, flyer=1, arremer=1, zombie=2, dragon=1
@@ -126,9 +127,18 @@ init:
     sta ob_flags,x
     dex
     bpl :-
-    ldx #ok_kinds - 1
+    ldx #ok_magician - 1
 :
     sta oz_kind_cnt,x
+    dex
+    bpl :-
+    sta ap_mag_req
+    sta ap_frog_timer
+    sta ap_frog_timer+1
+    ldx #ap_s3_tomb_count - 1
+    lda #15                     ; arcade $E29C: 15 hits per Section 2 rock -> Magician ($07)
+:
+    sta ap_tomb_hits,x
     dex
     bpl :-
     lda #$ff
@@ -223,6 +233,8 @@ alloc:
 free_slot:
     ldy ob_kind,x
     beq @done
+    cpy #ok_magician
+    bcs :+
     lda oz_kind_cnt,y
     beq :+
     sec
@@ -1453,6 +1465,7 @@ update:
     jsr place_fixed
     jsr register_page
     jsr step_schedulers
+    jsr check_magician
     ; Also trigger Dragon if player reaches boss camera column (Stage 3: cam >= 3072, Stage 4: cam >= 2560)
     lda oz_boss_seen
     bne @upd_loop
@@ -3187,7 +3200,7 @@ spawn_dragon_boss:
     sta ob_flags,x
     dex
     bpl :-
-    ldx #ok_kinds - 1
+    ldx #ok_magician - 1
 :
     sta oz_kind_cnt,x
     dex
@@ -3564,7 +3577,159 @@ u_dragon:
 @drg_l_dirs: .byte 7, 8, 9, 8
 @drg_r_dirs: .byte 15, 0, 1, 0
 
+; 10. Magician ($07, Stage 3 Section 2 rocks, Arcade $C256):
+;     State 0: blink in 60F (invulnerable); State 1: wait 20F & cast frog spell (1.5 px/F);
+;     State 2: wait 20F; State 3: blink out 60F and free. Shootable in states 1-2 for 2,000 pts.
+u_magician:
+    lda ob_state,x
+    beq @mg_appear
+    cmp #1
+    beq @mg_windup
+    cmp #2
+    bne @mg_vanish
+    jmp @mg_post_cast
+@mg_vanish:
+    lda ob_t0,x
+    and #3
+    bne :+
+    lda #2
+    sta ob_flash,x
+:
+    dec ob_t0,x
+    bne @mg_ret
+    jmp free_slot
+@mg_ret:
+    rts
+@mg_appear:
+    lda ob_t0,x
+    and #3
+    bne :+
+    lda #2
+    sta ob_flash,x
+:
+    dec ob_t0,x
+    bne @mg_ret
+    lda #1
+    sta ob_state,x
+    lda #20
+    sta ob_t0,x
+    lda #ofl_alive | ofl_shoot | ofl_touch
+    sta ob_flags,x
+    lda #0
+    sta ob_flash,x
+    jmp face_player
+@mg_windup:
+    dec ob_t0,x
+    bne @mg_ret
+    lda #2
+    sta ob_state,x
+    lda #20
+    sta ob_t0,x
+    jsr face_player
+    lda #<rf_4F03               ; casting pose
+    ldy #>rf_4F03
+    jsr set_anim
+    ; Spawn frog spell (ok_shot, ob_var=1) horizontally at 1.5 px/F toward player.
+    lda oz_kind_cnt+ok_shot
+    cmp #6
+    bcs @mg_ret
+    jsr alloc
+    bcs @mg_ret
+    lda #ok_shot
+    sta ob_kind,x
+    inc oz_kind_cnt+ok_shot
+    lda #1                      ; ob_var = 1 -> frog transformation spell
+    sta ob_var,x
+    ldy oz_i
+    lda ob_xl,y
+    sta ob_xl,x
+    lda ob_xh,y
+    sta ob_xh,x
+    lda ob_yl,y
+    sec
+    sbc #10
+    sta ob_yl,x
+    lda ob_yh,y
+    sbc #0
+    sta ob_yh,x
+    lda ob_dir,y
+    sta ob_dir,x
+    lda #ofl_alive | ofl_touch
+    sta ob_flags,x
+    lda #$80                    ; 1.5 px/F (arcade: 3 px per 2 frames)
+    ldy #1
+    jsr set_vx_dir
+    lda #<rf_FD8A               ; arcade $FD8A: Magician frog spell
+    ldy #>rf_FD8A
+    jsr set_anim
+    lda #snd_se_efire
+    jsr call_bank8_play_se
+    ldx oz_i
+    rts
+@mg_post_cast:
+    dec ob_t0,x
+    bne @mg_out
+    lda #3
+    sta ob_state,x
+    lda #60
+    sta ob_t0,x
+    lda #0
+    sta ob_flags,x
+    lda #<rf_4EFB
+    ldy #>rf_4EFB
+    jsr set_anim
+    lda #snd_se_rise
+    jmp call_bank8_play_se
+@mg_out:
+    rts
+
 .segment "BANK51"
+; --- Magician spawn check (Stage 3 Section 2 rocks, arcade limit = 2 concurrent) ---
+check_magician:
+    lda campaign_stage
+    cmp #3
+    bne @cm_done
+    lda ap_mag_req
+    beq @cm_done
+    ; Count active Magicians (arcade section 2 table $0037 = 2).
+    ldy #0
+    ldx #ob_max - 1
+@cm_cnt:
+    lda ob_kind,x
+    cmp #ok_magician
+    bne :+
+    iny
+:
+    dex
+    bpl @cm_cnt
+    cpy #2
+    bcs @cm_done
+    jsr alloc
+    bcs @cm_done
+    lda #0
+    sta ap_mag_req
+    lda #ok_magician
+    sta ob_kind,x
+    lda ap_mag_x
+    sta ob_xl,x
+    lda ap_mag_x+1
+    sta ob_xh,x
+    lda ap_mag_y
+    sta ob_yl,x
+    lda #0
+    sta ob_yh,x
+    sta ob_flags,x              ; invulnerable while blinking in
+    lda #60
+    sta ob_t0,x
+    jsr face_player
+    lda #<rf_4EFB
+    ldy #>rf_4EFB
+    jsr set_anim
+    lda #snd_se_rise
+    jmp call_bank8_play_se
+@cm_done:
+    rts
+
 ; --- Projectiles, Items, Effects, Key -------------------------------------------------
 ; 16-dir aimed shot at 2.26 px/F (6-shot cap + snd_se_efire).
 fire_aimed_shot:
@@ -3969,7 +4134,7 @@ u_boom:
     bne @ub_ret
     lda ob_var,x
     beq @ub_free
-    ; Morph into score popup (var 1=Arremer 1000, var 3=Dragon 1000 + Boss Key!)
+    ; Morph into score popup (var 1=Arremer 1000, var 2=Magician 2000, var 3=Dragon 1000 + Boss Key!)
     dec oz_kind_cnt+ok_boom
     lda #ok_popup
     sta ob_kind,x
@@ -3978,8 +4143,15 @@ u_boom:
     sta ob_mirror,x
     lda #63
     sta ob_t0,x
+    lda ob_var,x
+    cmp #2
+    beq @ub_2000
     lda #<rf_E878
     ldy #>rf_E878
+    jmp set_anim
+@ub_2000:
+    lda #<rf_E87C
+    ldy #>rf_E87C
     jmp set_anim
 @ub_free:
     jmp free_slot
@@ -4186,12 +4358,18 @@ check_player_hit:
     lda ap_invuln
     ora ap_clear_seq
     ora opt_invincible
-    bne @ph_ret
+    beq :+
+    rts
+:
     lda ap_state
     cmp #ap_state_knockback
-    beq @ph_ret
+    bne :+
+    rts
+:
     cmp #ap_state_dead
-    beq @ph_ret
+    bne :+
+    rts
+:
     ldy ob_kind,x
     jsr calc_dx_player
     lda oz_dx
@@ -4229,12 +4407,26 @@ check_player_hit:
     sta ap_probe_x
     lda ob_xh,x
     sta ap_probe_x+1
-    jsr ap_apply_player_damage
-    ldx oz_i
     lda ob_kind,x
     cmp #ok_shot
-    bne @ph_ret
-    jmp free_slot
+    bne @ph_dmg
+    lda ob_var,x
+    beq @ph_shot_dmg            ; ob_var == 0: normal shot; ob_var == 1: Magician frog spell
+    jsr free_slot
+    lda #<360
+    sta ap_frog_timer
+    lda #>360
+    sta ap_frog_timer+1
+    lda #0
+    sta ap_crouch
+    sta ap_shoot_lock
+    inc campaign_hud_dirty      ; blank HUD weapon slot while transformed
+    lda #snd_se_rise
+    jmp call_bank8_play_se
+@ph_shot_dmg:
+    jsr free_slot
+@ph_dmg:
+    jmp ap_apply_player_damage
 @ph_ret:
     rts
 
@@ -4402,7 +4594,14 @@ shot_check:
     lda ob_kind,x
     cmp #ok_arremer
     beq @kill_arr
+    cmp #ok_magician
+    beq @kill_mag
     jsr make_boom
+    jmp @kill_se
+@kill_mag:
+    jsr make_boom
+    lda #2                      ; Magician: 2,000-pt popup (rf_E87C) after boom
+    sta ob_var,x
     jmp @kill_se
 @kill_arr:
     jsr make_boom
@@ -4484,6 +4683,8 @@ shot_check:
 make_boom:
     ldy ob_kind,x
     beq @mb_set
+    cpy #ok_magician
+    bcs @mb_set
     lda oz_kind_cnt,y
     beq @mb_set
     sec

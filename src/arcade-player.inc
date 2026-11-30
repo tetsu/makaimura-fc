@@ -217,7 +217,7 @@ ap_pad_next: .res 1
 ap_pad: .res 1                  ; arcade $004B
 ap_pressed: .res 1              ; arcade $004B & ~$004C
 ; The shot follows the arcade too (game build): ap_shoot_lock is $052A, the pose timer.
-ap_shot_phase: .res 1           ; arcade $0505: 0 until the pose has been set up
+ap_shot_phase: .res 1           ; 0 = not set up, 1 = active; with bit 7 set, low bits hold the last eligible pose timer
 ps_x_frac: .res ap_max_shots    ; kept when a slot is reused, as in the arcade
 ps_start_lo: .res ap_max_shots  ; X where the shot was thrown, for its range
 ps_start_hi: .res ap_max_shots
@@ -3289,20 +3289,53 @@ ap_lance_speed = $0430          ; $9C73: 4 3/16 px per update
 ap_lance_range = 192            ; $9C51
 ap_dagger_speed = $05a0         ; $9C7F: 5 5/8 px per update
 ap_dagger_range = 197           ; $9C55
+ap_shot_ready = 5               ; pose time remaining when another throw is allowed
+ap_shot_buffer_frames = 4
 
 ; $8F71, called by the player update on the ground, crouching and in the air. A press of
 ; the shot button throws when the pose timer is 5 or less; the pose then lasts 15 updates,
-; and walking waits for it to end ($9265). A press with every slot in use still restarts
-; the pose, as the arcade clears $0505 either way.
+; and walking waits for it to end ($9265). A slightly early press can wait up to four
+; updates for the pose and a free slot. Only an on-time press restarts the pose if full.
 ap_shot_pose:
     lda ap_shoot_lock
-    cmp #6
+    cmp #ap_shot_ready + 1
+    bcc @ready
+    cmp #ap_shot_ready + ap_shot_buffer_frames + 1
     bcs @pose
-    lda ap_pressed
-    and #$40                    ; B, the arcade shot button ($10)
+    bit ap_pressed              ; V is the new B press
+    bvc @pose
+    lda ap_shot_phase
     beq @pose
+    lda ap_shoot_lock
+    sec
+    sbc #ap_shot_buffer_frames
+    ora #$80
+    sta ap_shot_phase
+    bmi @pose
+@ready:
+    bit ap_pressed
+    bvs @fire
+    lda ap_shot_phase
+    bpl @pose
+    and #$7f
+    cmp ap_shoot_lock
+    bcc @buffer_ready
+    bne @expire_buffer
+@buffer_ready:
+    lda ap_frog_timer
+    ora ap_frog_timer+1
+    bne @expire_buffer
+@fire:
     jsr ap_throw_shot
+    bcc @restart_pose
+    bit ap_pressed
+    bvc @pose
+@restart_pose:
     lda #0
+    sta ap_shot_phase
+    beq @pose
+@expire_buffer:
+    lda #1
     sta ap_shot_phase
 @pose:
     lda ap_shoot_lock
@@ -3322,7 +3355,7 @@ ap_shot_pose:
 
 ; $9DB7: the first free slot of the weapon's count ($9E0F), 15 px ahead of the player's X
 ; when facing right and at it when facing left, 9 px above the player's Y standing and
-; 3 px below it crouching ($9DF7).
+; 3 px below it crouching ($9DF7). Carry is set if full, clear on a throw.
 ap_throw_shot:
     ldx ap_weapon
     lda ap_revg_max_shots,x
@@ -3389,6 +3422,7 @@ ap_throw_shot:
     sta shot_sound_pending
     lda #ap_shoot_lock_frames
     sta ap_shoot_lock
+    clc
     rts
 
 ; $9B3A: move lance ($0430, 192 px) or dagger ($05A0, 197 px), keeping the slot fraction.
@@ -3449,6 +3483,13 @@ ap_step_lance:
 @rng2_hi: .byte >(2 * ap_lance_range), >(2 * ap_dagger_range)
 
 ap_revg_max_shots: .byte 3, 3, 2, 3, 2 ; lance, dagger, torch, cross, axe ($9E0F)
+; Stage 3 (Section 2) rocks (arcade support type $01): (400,573), (528,573), (560,654).
+; FC feet = 959 - arcade_ly (897=$0381, 897=$0381, 816=$0330); arcade Y = 959 - feet.
+ap_s3_tomb_count = 3
+ap_s3_tomb_x_lo: .byte <400, <528, <560
+ap_s3_tomb_x_hi: .byte >400, >528, >560
+ap_s3_tomb_y_lo: .byte <897, <897, <816
+ap_s3_tomb_y_hi: .byte >897, >897, >816
 
 ; Arcade $92BF/$92C9 then $9E14: A = +1 or -1. Probes X + A at 1 px above the feet.
 ap_tomb_probe_ahead:
@@ -3463,9 +3504,13 @@ ap_tomb_probe_ahead:
 :
     adc player_x+1
     sta ap_probe_x+1
-    ldx player_feet
-    dex
-    stx ap_probe_y
+    lda player_feet
+    sec
+    sbc #1
+    sta ap_probe_y
+    lda ap_player_y_hi
+    sbc #0
+    sta ap_probe_y_hi
     jmp ap_tomb_box
 
 ; Arcade $94D7 then $9E14, after the floor tiles found nothing: the player stands on a
@@ -3478,9 +3523,13 @@ ap_tomb_support:
     sta ap_probe_x
     lda player_x+1
     sta ap_probe_x+1
-    ldx player_feet
-    inx
-    stx ap_probe_y
+    lda player_feet
+    clc
+    adc #1
+    sta ap_probe_y
+    lda ap_player_y_hi
+    adc #0
+    sta ap_probe_y_hi
     jsr ap_tomb_box
     bcc @off
     lda player_feet
@@ -3498,7 +3547,11 @@ ap_tomb_support:
 ap_tomb_box:
     lda campaign_stage
     cmp #1
-    bne @miss
+    beq @s1_box
+    cmp #3
+    beq @s3_box
+    jmp @miss
+@s1_box:
     lda ap_player_y_hi
     bne @miss                   ; section 0 is one row of pages
     lda ap_probe_x
@@ -3555,6 +3608,86 @@ ap_tomb_box:
     sta ap_tomb_above
     clc
     rts
+@s3_box:
+    lda ap_probe_x
+    clc
+    adc #12
+    sta ap_tmp0
+    lda ap_probe_x+1
+    adc #0
+    sta ap_tmp1
+    ldx #ap_s3_tomb_count - 1
+@s3_loop:
+    lda ap_tmp0
+    sec
+    sbc ap_s3_tomb_x_lo,x
+    tay
+    lda ap_tmp1
+    sbc ap_s3_tomb_x_hi,x
+    bne @s3_next
+    cpy #25
+    bcs @s3_next
+    ; 16-bit height above centre: (s3_y - ap_probe_y) + 19 < 39.
+    lda ap_s3_tomb_y_lo,x
+    sec
+    sbc ap_probe_y
+    sta ap_tmp2
+    lda ap_s3_tomb_y_hi,x
+    sbc ap_probe_y_hi
+    tay
+    lda ap_tmp2
+    clc
+    adc #19
+    sta ap_tmp2
+    tya
+    adc #0
+    bne @s3_next
+    lda ap_tmp2
+    cmp #39
+    bcs @s3_next
+    lda ap_tomb_above
+    beq @s3_inside
+    lda ap_s3_tomb_y_lo,x
+    sec
+    sbc player_feet
+    lda ap_s3_tomb_y_hi,x
+    sbc ap_player_y_hi
+    bcc @s3_next
+@s3_inside:
+    lda ap_s3_tomb_y_lo,x
+    sec
+    sbc player_feet
+    sta ap_tmp2
+    lda ap_s3_tomb_y_hi,x
+    sbc ap_player_y_hi
+    tay
+    lda ap_tmp2
+    clc
+    adc #3
+    sta ap_tmp2
+    tya
+    adc #0
+    bne @s3_lift
+    lda ap_tmp2
+    cmp #6
+    bcc @s3_hit
+@s3_lift:
+    lda ap_s3_tomb_y_lo,x
+    sec
+    sbc #19
+    sta player_feet
+    lda ap_s3_tomb_y_hi,x
+    sbc #0
+    sta ap_player_y_hi
+@s3_hit:
+    sec
+    rts
+@s3_next:
+    dex
+    bmi :+
+    jmp @s3_loop
+:
+    jmp @miss
 .endif
 
 ; Carry set if shot slot ap_loop_idx hits any tombstone platform.
@@ -3562,7 +3695,11 @@ ap_shot_hits_tombstone:
 .ifdef REVG_STAGE1
     lda campaign_stage
     cmp #1
+    beq @s1_shot
+    cmp #3
     bne @revg_miss
+    jmp @s3_shot
+@s1_shot:
     ; The section 0 tombstones (revg_tomb_*), arcade $F5FE: the shot point within 14 px of
     ; the centre X and from 8 px below to 4 px above the stone's Y (the floor; the box at
     ; $F67E + 8). The standing shot is 9 px above the feet and passes over; the crouching
@@ -3624,6 +3761,67 @@ ap_shot_hits_tombstone:
     dey
     bpl @revg_loop
 @revg_miss:
+    clc
+    rts
+@s3_shot:
+    ; Section 2 rocks (arcade support type $01): same $F5FE hit box and 15-hit Magician trigger.
+    ldx ap_loop_idx
+    lda ps_x_lo,x
+    clc
+    adc #14
+    sta ap_tmp0
+    lda ps_x_hi,x
+    adc #0
+    sta ap_tmp1
+    ldy #ap_s3_tomb_count - 1
+@s3_sh_loop:
+    lda ap_tmp0
+    sec
+    sbc ap_s3_tomb_x_lo,y
+    sta ap_tmp2
+    lda ap_tmp1
+    sbc ap_s3_tomb_x_hi,y
+    bne @s3_sh_next
+    lda ap_tmp2
+    cmp #29
+    bcs @s3_sh_next
+    lda ps_y,x
+    sec
+    sbc ap_s3_tomb_y_lo,y
+    sta ap_tmp2
+    lda ps_y_hi,x
+    sbc ap_s3_tomb_y_hi,y
+    pha
+    lda ap_tmp2
+    clc
+    adc #4
+    sta ap_tmp2
+    pla
+    adc #0
+    bne @s3_sh_next
+    lda ap_tmp2
+    cmp #13
+    bcs @s3_sh_next
+    lda ap_tomb_hits,y
+    beq @tomb_hit_se
+    sec
+    sbc #1
+    sta ap_tomb_hits,y
+    bne @tomb_hit_se
+    lda ap_s3_tomb_x_lo,y
+    sta ap_mag_x
+    lda ap_s3_tomb_x_hi,y
+    sta ap_mag_x+1
+    lda #$cf                    ; Stage 3 arcade Y + 16 = (959 - feet) + 16 = 975 ($03CF) - feet
+    sec
+    sbc ap_s3_tomb_y_lo,y
+    sta ap_mag_y
+    lda #1
+    sta ap_mag_req
+    jmp @tomb_hit_se
+@s3_sh_next:
+    dey
+    bpl @s3_sh_loop
     clc
     rts
 .else

@@ -10,8 +10,11 @@ local AP_ARMOR = 0x6011
 local KEY_COLLECTED = 0x60ab
 local PLAYER_Y_HI = 0x60ac
 local AP_CLEAR_SEQ = 0x6102
+local AP_TOMB_HITS = 0x6106
+local AP_MAG_REQ = 0x6112
 local REVG_BG_ACTIVE = 0x6118
 local OB_KIND = 0x699b
+local OB_T0 = 0x69d7
 local OB_XL = 0x6a27
 local OB_XH = 0x6a3b
 local OB_YL = 0x6a63
@@ -22,14 +25,16 @@ local OB_FLAGS = 0x6b8f
 local SND_SONG_ID = 0x7800
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
-local OK_BAT, OK_DEVIL, OK_PILLAR, OK_FIRE, OK_DRAGON, OK_KEY = 2, 3, 7, 8, 9, 16
+local OK_BAT, OK_DEVIL, OK_PILLAR, OK_FIRE, OK_DRAGON, OK_KEY, OK_MAGICIAN = 2, 3, 7, 8, 9, 16, 17
+local OK_POPUP = 13
 
 local frame = 0
 local phase = "boot"
 local input = {}
 local phaseFrame = 0
-local sawS3Bat, sawS3BatSwoop, sawS3Zombie, sawS3Pillar, sawS3Dragon, sawS3Key = false, false, false, false, false, false
+local sawS3Bat, sawS3BatSwoop, sawS3Zombie, sawS3Pillar, sawS3Mag1, sawS3Mag2, sawS3Dragon, sawS3Key = false, false, false, false, false, false, false, false
 local sawS4Fire, sawS4Dragon, sawS4Key = false, false, false
+local blockedMagicianSlots, checkedMagicianRetry
 
 local function read(addr) return emu.read(addr, emu.memType.nesMemory) end
 local function readWord(addr) return read(addr) + 256 * read(addr + 1) end
@@ -160,12 +165,73 @@ emu.addEventCallback(function()
             if not check(sawS3Bat and sawS3BatSwoop, "Stage 3 Bat ($01 var 2) should spawn and swoop") then return end
             if not check(sawS3Zombie, "Stage 3 Zombie ($0B) should spawn grounded") then return end
             if not check(sawS3Pillar, "Stage 3 Stone Pillar ($12) should spawn shielded") then return end
-            -- Advance to Stage 3 Dragon boss arena (page 12, X=3072)
-            write(CAMERA_X, 0); write(CAMERA_X + 1, 12)
-            write(PLAYER_X, 3200 & 255); write(PLAYER_X + 1, 3200 >> 8)
-            write(PLAYER_FEET, 880 & 255); write(PLAYER_Y_HI, 880 >> 8)
+            -- Test rock-triggered Magicians, including a full enemy pool and a concurrent spawn.
+            if not check(read(AP_TOMB_HITS) == 15 and read(AP_TOMB_HITS + 1) == 15,
+                string.format("Stage 3 rock hit counters must init to 15 (got %d, %d)", read(AP_TOMB_HITS), read(AP_TOMB_HITS + 1))) then return end
+            write(CAMERA_X, 0); write(CAMERA_X + 1, 1)
+            write(PLAYER_X, 352 & 255); write(PLAYER_X + 1, 352 >> 8)
+            write(PLAYER_FEET, 896 & 255); write(PLAYER_Y_HI, 896 >> 8)
+            write(AP_TOMB_HITS, 2)      -- 2 crouching hits to verify decrement + spawn
+            write(AP_TOMB_HITS + 1, 1)  -- 1 crouching hit on 2nd rock to verify 2 concurrent Magicians
             phaseFrame = frame
-            phase = "s3_boss"
+            phase = "s3_magician"
+        end
+    elseif phase == "s3_magician" then
+        write(AP_ARMOR, 2)
+        local dt = frame - phaseFrame
+        local nm, midx = countKind(OK_MAGICIAN)
+        if not sawS3Mag1 then
+            if blockedMagicianSlots then
+                if not check(nm == 0 and read(AP_MAG_REQ) == 1,
+                    "Stage 3 lost the Magician request while the enemy pool was full") then return end
+                for _, slot in ipairs(blockedMagicianSlots) do write(OB_KIND + slot, 0) end
+                blockedMagicianSlots = nil
+                checkedMagicianRetry = true
+                return
+            end
+            if not checkedMagicianRetry and read(AP_MAG_REQ) == 1 then
+                blockedMagicianSlots = {}
+                for slot = 0, 19 do
+                    if read(OB_KIND + slot) == 0 then
+                        write(OB_KIND + slot, OK_POPUP)
+                        write(OB_T0 + slot, 200)
+                        write(OB_FLAGS + slot, 0)
+                        blockedMagicianSlots[#blockedMagicianSlots + 1] = slot
+                    end
+                end
+                return
+            end
+            -- Crouch-shoot rock 0 at X=400, feet=897
+            input = {down = true, b = (dt >= 4 and (dt % 12 == 0))}
+            if nm >= 1 then
+                local mx = read(OB_XL + midx) + 256 * read(OB_XH + midx)
+                local my = read(OB_YL + midx) + 256 * read(OB_YH + midx)
+                if not check(checkedMagicianRetry and mx == 400 and my == 78,
+                    string.format("Stage 3 Magician #1 must spawn at (400, 78), got (%d, %d)", mx, my)) then return end
+                sawS3Mag1 = true
+                -- Move to rock 1 at X=528 to verify section 2 concurrent cap = 2
+                write(CAMERA_X, 160); write(CAMERA_X + 1, 1)
+                write(PLAYER_X, 480 & 255); write(PLAYER_X + 1, 480 >> 8)
+                write(PLAYER_FEET, 896 & 255); write(PLAYER_Y_HI, 896 >> 8)
+                phaseFrame = frame
+            elseif dt > 90 then
+                check(false, string.format("Stage 3 rock 0 did not spawn Magician #1 (hits left=%d)", read(AP_TOMB_HITS)))
+                return
+            end
+        else
+            input = {down = true, b = (dt >= 4 and (dt % 12 == 0))}
+            if nm >= 2 then
+                sawS3Mag2 = true
+                -- Advance to Stage 3 Dragon boss arena (page 12, X=3072)
+                write(CAMERA_X, 0); write(CAMERA_X + 1, 12)
+                write(PLAYER_X, 3200 & 255); write(PLAYER_X + 1, 3200 >> 8)
+                write(PLAYER_FEET, 880 & 255); write(PLAYER_Y_HI, 880 >> 8)
+                phaseFrame = frame
+                phase = "s3_boss"
+            elseif dt > 90 then
+                check(false, string.format("Stage 3 rock 1 did not spawn 2nd concurrent Magician (nm=%d, hits left=%d)", nm, read(AP_TOMB_HITS + 1)))
+                return
+            end
         end
     elseif phase == "s3_boss" then
         write(AP_ARMOR, 2)

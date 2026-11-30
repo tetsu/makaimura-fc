@@ -41,10 +41,10 @@ TRIALS = {
                (10, 0), (1, RIGHT | JUMP), (45, RIGHT), (10, 0), (20, RIGHT),
                (1, RIGHT | JUMP), (8, RIGHT), (40, LEFT), (10, 0)],
     # The lance ($8F71, $9DB7, $9B3A): one throw that runs out of range; presses while
-    # the pose has more than 5 updates left (ignored) and 5 or less (thrown); all three
+    # the pose still has more than 9 updates left (ignored by both) and 5 or less (thrown); all three
     # slots in use (the pose restarts, nothing is thrown); a throw that stops the walk;
     # turning out of the pose; throws to the left; throws while jumping and falling.
-    "shot": [(10, 0), (1, SHOT), (55, 0), (1, SHOT), (6, 0), (1, SHOT), (3, 0), (1, SHOT),
+    "shot": [(10, 0), (1, SHOT), (55, 0), (1, SHOT), (4, 0), (1, SHOT), (5, 0), (1, SHOT),
              (9, 0), (1, SHOT), (9, 0), (1, SHOT), (9, 0), (1, SHOT), (60, 0),
              (20, RIGHT), (1, RIGHT | SHOT), (25, RIGHT), (1, RIGHT | SHOT), (4, RIGHT),
              (10, LEFT), (1, LEFT | SHOT), (20, LEFT), (10, 0), (1, JUMP), (5, 0), (1, SHOT),
@@ -143,6 +143,11 @@ emu.addEventCallback(function()
     input = {}
     -- Keep the zombies out, as MAME does with $93: hold the live count at the cap.
     emu.write(0x6077, 2, cpu)
+    -- MAME also removes the fixed enemies so the projectile can fly its full range.
+    for slot = 0, 19 do
+        emu.write(0x699b + slot, 0, cpu) -- ob_kind
+        emu.write(0x6b8f + slot, 0, cpu) -- ob_flags
+    end
     if frame > 6000 then print("timeout") emu.stop(2) return end
     if step == nil then
         -- Right+START skips the opening and the map.
