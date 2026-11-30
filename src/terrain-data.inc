@@ -23,6 +23,14 @@ mt_mtn_l = 11
 mt_mtn_c = 12
 mt_mtn_r = 13
 mt_castle = 14
+; Revision G real map (tools/convert-revg-section.py).
+mt_floor = 15       ; one-way floor, drawn as grass
+mt_dirt = 16        ; no collision, drawn as dirt
+mt_tomb = 17        ; tombstone art; its box is revg_tomb_* (ap_tomb_box)
+; One-way floors whose surface is 1..14 px below the cell top (mt_floor_top + offset - 1),
+; for arcade floor heights 13..0 (ap_probe_foot). Drawn as grass.
+mt_floor_top = 18
+mt_floor_last = mt_floor_top + 13
 .endif
 
 ; Metatile collision attribute bits (bits 2-4 select terrain type).
@@ -40,7 +48,7 @@ default_stage_height = 15
 ; Stage header located immediately after the 1-byte bank tag at $8000.
 ; Every stage bank shares the same header layout in the $8000 window.
 .macro stage_header width_cols, height_rows, cam_x_max_hi, cam_y_max_page, start_x, cp_x, cp_feet, cp_cam_hi, cp_cam_y, goal_x_val, goal_feet_val, map_label, pal_label
-    .assert height_rows > 0 .and height_rows <= map_col_stride * 2, error, "Invalid stage height"
+    .assert height_rows > 0 .and height_rows <= map_col_stride * 5, error, "Invalid stage height"
     .assert (cp_feet .mod 8) = 0, error, "Invalid checkpoint scroll"
     .byte width_cols
     .byte height_rows
@@ -241,17 +249,34 @@ set_map_col_ptr:
 @cached:
     rts
 
-; A = metatile column (0..255), Y = metatile row (0..31).
+; A = metatile column (0..255), Y = metatile row (0..59).
 ; Returns metatile ID in A (mt_rock below the map). Preserves X and Y.
 read_map_cell:
+    cmp stage_width_cols
+    bcc :+
+    jmp @below_map
+:
     cpy stage_height_rows
-    bcs @below_map
+    bcc :+
+    jmp @below_map
+:
+.if PRG_ROM_UNITS = 32
+    pha
+    lda stage_height_rows
+    cmp #32
+    bcs @read_nibble_map
+    pla
+.endif
     cpy #map_col_stride
     bcs @read_lower_page
-    cmp map_cached_col
-    beq @read_cell
-    sta map_cached_col
+    jsr set_map_col_ptr
+    lda (map_ptr),y
+    rts
+.if PRG_ROM_UNITS = 32
+@read_nibble_map:
+    pla
     sta map_tmp
+    asl a
     asl a
     asl a
     asl a
@@ -261,17 +286,77 @@ read_map_cell:
     lsr a
     lsr a
     lsr a
-    lsr a
     clc
     adc stage_map_ptr+1
     sta map_ptr+1
-@read_cell:
+    ; 5-page maps (height_rows >= 65) use 40 bytes/col = col*32 + col*8.
+    lda stage_height_rows
+    cmp #65
+    bcc @nib_ptr_ok
+    lda map_tmp
+    asl a
+    asl a
+    asl a
+    clc
+    adc map_ptr
+    sta map_ptr
+    bcc :+
+    inc map_ptr+1
+:
+    lda map_tmp
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    clc
+    adc map_ptr+1
+    sta map_ptr+1
+@nib_ptr_ok:
+    lda #$ff
+    sta map_cached_col
+    txa
+    pha
+    tya
+    pha
+    lsr a
+    tay
     lda (map_ptr),y
+    sta map_tmp
+    pla
+    tay
+    lsr a
+    lda map_tmp
+    bcc @nib_lo
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+@nib_lo:
+    and #$0f
+    tax
+    lda nibble_mt,x
+    sta map_tmp
+    pla
+    tax
+    lda map_tmp
     rts
+.endif
 @read_lower_page:
     clc
     adc stage_width_cols
+    bcc @lower_no_carry
     jsr set_map_col_ptr
+    lda map_ptr+1
+    clc
+    adc #$10
+    sta map_ptr+1
+    lda #$ff
+    sta map_cached_col
+    bne @lower_read
+@lower_no_carry:
+    jsr set_map_col_ptr
+@lower_read:
     tya
     sec
     sbc #map_col_stride
@@ -289,6 +374,9 @@ read_map_cell:
     rts
 
 .segment "RODATA"
+.if PRG_ROM_UNITS = 32
+nibble_mt: .byte mt_sky, mt_ladder, mt_floor, mt_dirt, mt_tomb, mt_rock
+.endif
 metatile_attr:
     .byte tile_type_air     ; mt_sky
     .byte tile_type_air     ; mt_gravel
@@ -306,6 +394,12 @@ metatile_attr:
     .byte tile_type_air     ; mt_mtn_c
     .byte tile_type_air     ; mt_mtn_r
     .byte tile_type_air     ; mt_castle
+    .byte tile_type_oneway  ; mt_floor
+    .byte tile_type_air     ; mt_dirt
+    .byte tile_type_air     ; mt_tomb
+    .repeat mt_floor_last - mt_floor_top + 1
+    .byte tile_type_oneway  ; mt_floor_top..mt_floor_last
+    .endrepeat
 .endif
 
 cliff_gravel = (terrain_tiles - glyphs) / 16

@@ -106,16 +106,26 @@ start_arcade_stage:
     lda #1
     sta ap_new_game
     lda #0
-    sta ap_weapon
     sta ap_score+0
     sta ap_score+1
     sta ap_score+2
     sta ap_score+3
-    sta ap_loop
     sta ap_bounce_back
+    lda opt_start_weapon
+    sta ap_weapon
+    lda opt_start_loop
+    sta ap_loop
     jsr blank_display
+.ifdef REVG_STAGE1
+    jsr load_game_patterns
+    jsr clear_screen            ; the title's name table would stay around the HUD
+.endif
     jsr reset_campaign_clock
-    lda #arcade_stage_bank
+    lda campaign_stage
+    sec
+    sbc #1
+    clc
+    adc #arcade_stage_bank
     jsr select_bank0
     jmp show_pan_game
 
@@ -176,6 +186,12 @@ next_campaign_stage:
     lda ap_loop
     beq @begin_loop2
     jsr blank_display
+.ifdef REVG_STAGE1
+    jsr check_highscore_b2
+    bcc :+
+    jmp show_name_entry_screen
+:
+.endif
     jmp show_title_screen
 @begin_loop2:
     lda #1
@@ -191,6 +207,9 @@ next_campaign_stage:
 @advance_stage:
     inc campaign_stage
 start_campaign_stage:
+    lda #0
+    sta checkpoint_reached
+retry_campaign_stage:
     jsr blank_display
     jsr reset_campaign_clock
     lda campaign_stage
@@ -202,7 +221,7 @@ start_campaign_stage:
     adc #arcade_stage_bank
 :
     jsr select_bank0
-    jmp show_pan_game
+    jmp draw_pan_game
 .endif
 
 start_course:
@@ -322,7 +341,18 @@ draw_pan_game:
     and #sd_flag_start_page1
     beq @pan_page_done
     lda #1
+    ldy stage_height_rows
+    cpy #65
+    bcc :+
+    lda #4
+    bne @set_start_yp
+:
+    cpy #45
+    bcc @set_start_yp
+    lda #3
+@set_start_yp:
     sta pan_y_page
+    ldy #0
 .endif
 @pan_page_done:
     txa
@@ -576,6 +606,9 @@ mark_checkpoint:
     beq checkpoint_marked
     ldx checkpoint_reached
     bne checkpoint_marked
+    lda #1
+    sta checkpoint_reached
+    jsr reset_campaign_clock    ; arcade $ECA4: crossing checkpoint resets timer to $6EC3
     inc campaign_hud_dirty
 checkpoint_marked:
 .endif
@@ -603,16 +636,38 @@ course_finished:
 
 .if PRG_ROM_UNITS = 32
 show_game_over:
+.ifndef REVG_STAGE1
     lda arcade_mode
     beq :+
     lda #snd_song_gameover
     jsr call_bank8_play_song
 :
+.endif
+    ; (The game build sends the game over song when the last death starts, ap_miss_song.)
     lda #game_over_scene
     bne show_result
+.ifdef REVG_STAGE1
+show_map_ready:
+    lda #1
+    sta fe_map_mode
+    lda #clear_scene
+    bne show_result
+.endif
 show_course_clear:
+.ifdef REVG_STAGE1
+    lda #0
+    sta fe_map_mode
+.endif
     lda arcade_mode
     beq :+
+.ifdef REVG_STAGE1
+    lda campaign_stage
+    cmp #7
+    beq :+
+    lda snd_song_id
+    cmp #snd_song_clear
+    beq :+
+.endif
     lda #snd_song_clear
     jsr call_bank8_play_song
 :
@@ -622,6 +677,11 @@ show_result:
     jsr blank_display
     pla
     sta scene
+.ifdef REVG_STAGE1
+    lda #0
+    sta fe_idle_lo
+    sta fe_idle_hi
+.endif
 .else
 show_course_clear:
     jsr blank_display
@@ -629,29 +689,63 @@ show_course_clear:
     sta scene
 .endif
     jsr clear_screen
+.if PRG_ROM_UNITS = 32
+    lda prg_bank2
+    pha
+.ifdef REVG_STAGE1
+    lda arcade_mode
+    beq @result_b7
+    lda scene
+    cmp #clear_scene
+    bne @result_b7
+    ; Stage 7 CLEAR plays the authentic Ending (Loop 1 illusion $1C / Loop 2 true ending $32);
+    ; all other clears & ready maps show the Makai progression map.
+    lda fe_map_mode
+    bne @show_map
+    lda campaign_stage
+    cmp #7
+    bne @show_map
+    lda #snd_song_ending        ; Loop 2 true ending theme ($32)
+    ldx ap_loop
+    bne :+
+    lda #snd_song_loop1_end     ; Loop 1 illusion ending jingle ($1C)
+:
+    jsr call_bank8_play_song
+    lda #2
+    jsr select_bank2
+    jsr fe_draw_ending
+    jmp @result_done
+@show_map:
+    lda #snd_song_map           ; Play arcade $30 Makai Map / stage start jingle on the map screen
+    jsr call_bank8_play_song
+    lda #2
+    jsr select_bank2
+    jsr fe_draw_progress_map
+    jmp @result_done
+@result_b7:
+.endif
+    lda #7
+    jsr select_bank2
+    jsr draw_result_b7
+@result_done:
+    pla
+    jsr select_bank2
+.ifdef REVG_STAGE1
+    lda fe_map_active
+    ora fe_end_active
+    beq :+
+    jmp enable_map_screen
+:
+.endif
+    jmp enable_static_screen
+.else
     lda #$21
     sta $2006
     lda #$8a
     sta $2006
     ldx #0
-.if PRG_ROM_UNITS = 32
-    ldy #game_over_title - clear_title
-    lda scene
-    cmp #game_over_scene
-    beq :+
-    ldy #0
-    jsr is_final_clear
-    bcc :+
-    ldy #final_title - clear_title
 :
-.endif
-:
-.if PRG_ROM_UNITS = 32
-    lda clear_title,y
-    iny
-.else
     lda clear_title,x
-.endif
     sta $2007
     inx
     cpx #clear_title_length
@@ -661,40 +755,8 @@ show_course_clear:
     lda #$cb
     sta $2006
     ldx #0
-.if PRG_ROM_UNITS = 32
-    ldy #0
-    lda campaign_stage
-.if nes_area_trial_count > 1
-    bne @campaign_prompt
-    jsr next_trial_bank
-    beq :+
-    ldy #trial_next_prompt - clear_prompt
-    bne :+
-@campaign_prompt:
-.else
-    beq :+
-.endif
-    ldy #final_prompt - clear_prompt
-    lda scene
-    cmp #game_over_scene
-    beq :+
-    ldy #next_prompt - clear_prompt
-    lda arcade_mode
-    beq :+
-    ldy #arcade_next_prompt - clear_prompt
 :
-    jsr is_final_clear
-    bcc :+
-    ldy #final_prompt - clear_prompt
-:
-.endif
-:
-.if PRG_ROM_UNITS = 32
-    lda clear_prompt,y
-    iny
-.else
     lda clear_prompt,x
-.endif
     sta $2007
     inx
     cpx #clear_prompt_length
@@ -711,6 +773,7 @@ show_course_clear:
     cpx #clear_menu_length
     bne :-
     jmp enable_static_screen
+.endif
 
 follow_both_axes:
     ; Follow the player's feet toward scanline 160 by at most one pixel.
@@ -1453,7 +1516,7 @@ draw_sprites:
 .if PRG_ROM_UNITS = 32
     lda arcade_mode
     beq :+
-    jmp call_bank3_draw_sprites
+    jmp call_bank7_draw_sprites
 :
 .endif
     ; Hide the gameplay entries before drawing visible pieces.

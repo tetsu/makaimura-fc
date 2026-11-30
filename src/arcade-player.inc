@@ -17,7 +17,8 @@ ap_armor_full = 2
 ap_weapon_lance = 0
 ap_weapon_dagger = 1
 ap_weapon_torch = 2
-ap_weapon_shield = 3
+ap_weapon_shield = 3             ; the arcade's cross in the game build
+ap_weapon_axe = 4                ; game build only
 
 ap_max_shots = 3
 ap_max_plats = 4
@@ -25,9 +26,19 @@ ap_max_items = 4
 ap_max_enemies = 4
 ap_max_ebolts = 2
 
-; OAM slots 0..8 are reserved for the player and projectiles, 11..14 for
-; the boss. Each rotating group reserves two adjacent slots for a sprite pair.
-ap_oam_first = 15
+; OAM slots 0..3 hold the player. Slots 4..12 are the priority block: three
+; player shots, two enemy bolts and the boss's two pairs, drawn in that order
+; from a start slot that moves by one each frame and wraps inside the block, so
+; each of them is the last one in turn when a line holds more than eight.
+; Each rotating group after the block reserves two adjacent slots for a pair.
+; docs/revision-g-sprites.md (the FC thinning rule) explains the order.
+ap_prio_first = 4
+ap_prio_shots = 0
+ap_prio_ebolts = ap_prio_shots + ap_max_shots
+ap_prio_boss = ap_prio_ebolts + ap_max_ebolts
+ap_prio_count = ap_prio_boss + 4
+ap_prio_end = ap_prio_first + ap_prio_count
+ap_oam_first = ap_prio_end
 ap_oam_fixed_enemy = 0
 ap_oam_pot_enemy = ap_oam_fixed_enemy + 2
 ap_oam_enemies = ap_oam_pot_enemy + 2
@@ -36,6 +47,7 @@ ap_oam_items = ap_oam_platforms + ap_max_plats
 ap_oam_groups = ap_oam_items + ap_max_items
 ap_oam_end = ap_oam_first + ap_oam_groups * 2
 .assert ap_oam_end < 64, error, "Arcade OAM clear loop requires fewer than 64 slots"
+.assert ap_oam_groups .mod 7 <> 0, error, "The rotation step 7 must be coprime with the group count"
 
 en_none = 0
 en_zombie = 1
@@ -188,6 +200,48 @@ ap_loop: .res 1                 ; $60CE: 0 = Loop 1, 1 = Loop 2
 ap_bounce_back: .res 1          ; $60CF: 1 when Stage 6 bounced back to Stage 5
 ap_oam_phase: .res 1
 sched_turrets: .res sd_sched_pages
+ap_prio_phase: .res 1           ; start of the priority block, 0..ap_prio_count-1
+; Walking and jumping follow the arcade player record ($0500-$052F, see
+; docs/revision-g-player.md). Fractions keep the arcade's sense: ap_y_frac is the fraction
+; of the arcade height (up is positive), so player_feet = constant - arcade integer Y.
+ap_x_frac: .res 1               ; arcade $0508
+ap_y_frac: .res 1               ; arcade $050B
+ap_vx: .res 3                   ; arcade $0517-$0519: integer, fraction high, fraction low
+ap_vy: .res 3                   ; arcade $051B-$051D: up while rising, down while falling
+ap_move_dir: .res 1             ; arcade $050E: 0 none, 1 right, 2 left
+ap_jump_phase: .res 1           ; arcade $0504 in the jump: 0 start, 1 rise, 2 fall
+ap_steps: .res 1
+; The arcade acts on the controller one update after reading it ($6772 fills $46 for the
+; next play update), so the player reads the pad of the previous frame.
+ap_pad_next: .res 1
+ap_pad: .res 1                  ; arcade $004B
+ap_pressed: .res 1              ; arcade $004B & ~$004C
+; The shot follows the arcade too (game build): ap_shoot_lock is $052A, the pose timer.
+ap_shot_phase: .res 1           ; arcade $0505: 0 until the pose has been set up
+ps_x_frac: .res ap_max_shots    ; kept when a slot is reused, as in the arcade
+ps_start_lo: .res ap_max_shots  ; X where the shot was thrown, for its range
+ps_start_hi: .res ap_max_shots
+; The crouch follows the arcade too (game build): ap_crouch is $051F.
+ap_stick: .res 1                ; arcade $0525: 3 after up, 4 after down, 0 neither
+ap_crouch_wait: .res 1          ; arcade $0520: updates before standing up
+ap_tomb_above: .res 1           ; arcade $052C: the support probe needs the player on top
+ap_ladder_anim: .res 1          ; arcade $0527: getting on from above, getting off at the top
+ap_kb_dying: .res 1             ; state 3 is the death (arcade $AC was 1 at the hit)
+; Test hook for tools/compare-player-trace.py: 1 or 2 hits the player after the next
+; player update, flying right or left, as if an enemy had touched him.
+ap_test_hit: .res 1
+ap_top_score: .res 4            ; 4 decimal digits (d3..d0, x100 pts; arcade default 010000)
+.ifdef REVG_STAGE1
+ap_clear_seq: .res 1            ; 0 playing, 1 key hold, 2 time bonus tally, 3 final hold
+ap_clear_timer: .res 1
+ap_clear_key_slot: .res 1       ; ob_* slot holding the raised key sprite
+ap_clear_key_y: .res 1          ; base arcade Y of the raised key
+ap_tomb_hits: .res revg_tomb_count ; hits remaining per tombstone (15 -> Magician spawns)
+ap_mag_req: .res 1              ; 1 when a tombstone reached 15 hits
+ap_mag_x: .res 2
+ap_mag_y: .res 1                ; arcade Y (tombstone Y + 16)
+ap_frog_timer: .res 2           ; 360..1 while transformed into a frog, 0 otherwise
+.endif
 
 .segment "BANK3"
     .byte bank_tag_base + 3
@@ -202,11 +256,21 @@ ap_init_stage:
     sta ap_score+1
     sta ap_score+2
     sta ap_score+3
+    lda ap_top_score+0
+    ora ap_top_score+1
+    ora ap_top_score+2
+    ora ap_top_score+3
+    bne :+
+    lda #1                      ; arcade default TOP SCORE = 010000
+    sta ap_top_score+1
+:
+    lda #0
     sta ap_score_units+0
     sta ap_score_units+1
     sta ap_rank
-    sta ap_loop
     sta ap_bounce_back
+    lda opt_start_loop
+    sta ap_loop
     lda #<ap_extend_first
     sta ap_next_extend+0
     lda #>ap_extend_first
@@ -216,20 +280,32 @@ ap_init_stage:
     sta ap_state
     lda #ap_armor_full
     sta ap_armor
+.ifndef REVG_STAGE1
     lda campaign_stage
     cmp #arcade_stage_count
     beq @keep_stage7_weapon
-    lda #ap_weapon_lance
+    lda opt_start_weapon
     sta ap_weapon
 @keep_stage7_weapon:
+.endif
+    ; (The game build keeps the weapon through a death, as the arcade does; a new game
+    ; starts with the lance, start_arcade_stage.)
     lda #$ff
     sta ap_riding_plat
     lda #0
     sta ap_oam_phase
+    sta ap_prio_phase
     sta ap_invuln
     sta ap_crouch
     sta ap_shoot_lock
     sta ap_air_dir
+    sta ap_move_dir
+    sta ap_jump_phase
+    sta ap_pad
+    sta ap_pad_next
+    sta ap_pressed
+    sta ap_x_frac
+    sta ap_y_frac
     sta ap_kb_dir
     sta ap_kb_step
     sta ranged_active
@@ -247,6 +323,7 @@ ap_init_stage:
     sta ap_boss_y_hi
     sta ap_key_collected
     inc campaign_hud_dirty
+    jsr ap_reset_velocity
 
     ; Load 16-bit player Y from stage descriptor (start or checkpoint).
     lda checkpoint_reached
@@ -265,9 +342,24 @@ ap_init_stage:
 @init_clear_pools:
     ldx #ap_max_shots - 1
     lda #0
+    sta ap_shot_phase
+    sta ap_stick
+    lda #10                     ; $8F52
+    sta ap_crouch_wait
+    lda #0
+    sta ap_tomb_above
+    sta ap_ladder_anim
+    sta ap_kb_dying
+    sta ap_test_hit
+.ifdef REVG_STAGE1
+    sta ap_clear_seq
+    sta ap_frog_timer
+    sta ap_frog_timer+1
+.endif
 :
     sta ps_active,x
     sta ps_y_hi,x
+    sta ps_x_frac,x
     dex
     bpl :-
 
@@ -414,9 +506,11 @@ ap_init_stage:
     sta sched_wait
     sta sched_zombies_live
     sta ap_turret_spawned
-    .repeat sd_sched_pages, page
-        sta sched_turrets + page
-    .endrepeat
+    ldx #sd_sched_pages - 1
+:
+    sta sched_turrets,x
+    dex
+    bpl :-
     ldx #ap_max_enemies - 1
 :
     sta en_type,x
@@ -430,6 +524,17 @@ ap_init_stage:
     dex
     bpl :-
     jsr ap_update_cam_y
+.ifdef REVG_STAGE1
+    lda demo_active
+    bne @keep_song              ; the opening starts its own music
+    lda op_stage_song
+    beq :+
+    lda #0                      ; the opening already started the stage song
+    sta op_stage_song
+@keep_song:
+    rts
+:
+.endif
     lda sd_bgm_stage
     jmp call_bank8_play_song
 
@@ -453,6 +558,17 @@ ap_load_stage_visuals:
     ldx #>arcade_spr_chr_bytes
     lda #<arcade_spr_chr_bytes
     jsr upload_chr_patterns
+.ifdef REVG_STAGE1
+    ; The real Stage 1/2 stream their own background tiles into $25-$FF.
+    lda revg_bg_active
+    beq @placeholder_bg
+    pla
+    jsr select_bank0
+    ldx #1
+    jsr call_bank50_bg
+    jmp @check_spr_pal
+@placeholder_bg:
+.endif
 
     lda #>arcade_bg_chr_vram
     sta $2006
@@ -508,6 +624,10 @@ ap_load_stage_visuals:
     cpy #16
     bne :-
 @check_bg_chr:
+.ifdef REVG_STAGE1
+    lda revg_bg_active
+    bne @check_spr_chr
+.endif
     ; BG terrain tiles (4 tiles = 64 bytes at terrain_tiles - glyphs).
     ; Restore default terrain_tiles when sd_bg_chr_ptr == 0.
     lda sd_bg_chr_ptr
@@ -524,6 +644,10 @@ ap_load_stage_visuals:
     lda sd_bg_chr_ptr+1
     sta map_ptr+1
 @upload_bg_chr:
+    lda prg_bank2
+    pha
+    lda #2
+    jsr select_bank2
     lda #>(terrain_tiles - glyphs)
     sta $2006
     lda #<(terrain_tiles - glyphs)
@@ -535,8 +659,11 @@ ap_load_stage_visuals:
     iny
     cpy #64
     bne :-
+    pla
+    jsr select_bank2
     ; Four CHR tiles replace the two 8x16 sprites in the boss's upper half.
     ; A zero pointer keeps the default patterns loaded from BANK10.
+@check_spr_chr:
     lda sd_spr_chr_ptr
     ora sd_spr_chr_ptr+1
     beq @visuals_done
@@ -557,7 +684,52 @@ ap_load_stage_visuals:
     cpy #64
     bne :-
 @visuals_done:
+.ifdef REVG_STAGE1
+    ; The arcade sprites: an empty tile cache and their palettes.
+    jsr rs_init
+    jsr op_start                ; also uploads ':' colon tile in BANK7
+    lda #$3f
+    sta $2006
+    lda #$10
+    sta $2006
+    ldx #0
+:
+    lda revg_spr_palettes,x
+    sta $2007
+    inx
+    cpx #16
+    bne :-
+    lda prg_bank2
+    pha
+    jsr ap_select_revg_enemy_bank
+    jsr revg_enemy_init_vec
+    pla
+    jsr select_bank2
+.endif
     rts
+
+.ifdef REVG_STAGE1
+ap_select_revg_enemy_bank:
+    lda #6
+    ldx campaign_stage
+    cpx #2
+    bne :+
+    lda #49
+    bne @sel
+:
+    cpx #3
+    beq @b51
+    cpx #4
+    beq @b51
+    cpx #5
+    bcc @sel
+    lda #56
+    bne @sel
+@b51:
+    lda #51
+@sel:
+    jmp select_bank2
+.endif
 
 ; Compute 16-bit ap_cam_y = pan_y_page * 240 + pan_y.
 ap_update_cam_y:
@@ -663,14 +835,87 @@ ap_add_score:
     lda #snd_se_key
     jsr call_bank8_play_se
 @score_dirty:
+    ; Update TOP SCORE if 1UP score exceeds it.
+    ldx #0
+@top_cmp:
+    lda ap_score,x
+    cmp ap_top_score,x
+    bcc @top_done
+    bne @top_copy
+    inx
+    cpx #4
+    bne @top_cmp
+    beq @top_done
+@top_copy:
+    ldx #3
+:
+    lda ap_score,x
+    sta ap_top_score,x
+    dex
+    bpl :-
+@top_done:
     inc campaign_hud_dirty
     rts
 
+; Map Bank 4 (enemies, enemy bolts, boss) at $C000. The audio tick maps Bank 8 there each frame.
+ap_map_enemy_bank:
+    lda #4
+    jmp select_bank2
+
 ap_update_frame:
+.ifdef REVG_STAGE1
+    lda demo_active
+    beq :+
+    jsr op_tick                 ; the opening demo: no play, only its frames
+    jsr draw_sprites
+    jmp submit_frame
+:
+    lda ap_clear_seq
+    beq :+
+    jmp call_bank6_clear_seq
+:
+.endif
+    lda ap_pad
+    eor #$ff
+    sta ap_tmp0
+    lda ap_pad_next
+    sta ap_pad
+    and ap_tmp0
+    sta ap_pressed
+    lda pad
+    sta ap_pad_next
     lda player_hit
     beq @alive
     jmp @camera_and_submit
 @alive:
+.ifdef REVG_STAGE1
+    ; Frog transformation countdown (360 frames): walk + jump only (no fire/crouch/ladder).
+    lda ap_frog_timer
+    ora ap_frog_timer+1
+    beq @not_frog
+    lda ap_frog_timer
+    bne :+
+    dec ap_frog_timer+1
+:
+    dec ap_frog_timer
+    lda ap_frog_timer
+    ora ap_frog_timer+1
+    bne @frog_mask
+    inc campaign_hud_dirty      ; restore HUD weapon icon when frog ends
+    lda #snd_se_pickup
+    jsr call_bank8_play_se
+    jmp @not_frog
+@frog_mask:
+    lda ap_pad
+    and #$b3                    ; mask out B ($40), Up ($08), Down ($04)
+    sta ap_pad
+    lda ap_pressed
+    and #$b3
+    sta ap_pressed
+    lda #0
+    sta ap_crouch
+@not_frog:
+.else
     lda ap_invuln
     beq :+
     dec ap_invuln
@@ -679,6 +924,7 @@ ap_update_frame:
     beq :+
     dec ap_shoot_lock
 :
+.endif
     jsr ap_update_platforms
     jsr ap_carry_player_on_platform
     lda player_feet
@@ -707,6 +953,38 @@ ap_update_frame:
     jsr ap_step_knockback
 
 @post_move:
+.ifdef REVG_STAGE1
+    ; $EE63 counts the blink timer down after the player update, just before the hit
+    ; checks, so the update that sets 120 ends at 119.
+    lda ap_invuln
+    beq :+
+    dec ap_invuln
+:
+    ldx ap_test_hit             ; 1 or 2: a hit flying that way, 3: the time-out,
+    beq @no_test_hit            ; 4: the time-out after the checkpoint
+    lda #0
+    sta ap_test_hit
+    cpx #3
+    bcs :+
+    jsr ap_hit_toward
+    jmp @no_test_hit
+:
+    beq :+
+    lda #1                      ; the restart is at the checkpoint (arcade $0081)
+    sta checkpoint_reached
+:
+    jsr ap_time_up
+@no_test_hit:
+.endif
+.ifdef REVG_STAGE1
+    ; The enemies, items and the shot checks of the game build are in Bank 6 (Stage 1)
+    ; or Bank 49 (Stage 2).
+    jsr ap_select_revg_enemy_bank
+    jsr revg_enemy_update_vec
+    jsr ap_update_shots
+    jsr ap_check_hazard
+.else
+    jsr ap_map_enemy_bank      ; The enemy routines below and the shot checks are in Bank 4.
     jsr ap_update_rank
     jsr ap_update_scheduler
     jsr ap_update_enemies
@@ -716,7 +994,28 @@ ap_update_frame:
     jsr ap_check_items
     jsr ap_check_enemies_contact
     jsr ap_check_hazard
+.endif
+.ifdef REVG_STAGE1
+    ; The clock stops during the death, so it stays at 000 after a time-out. At 000 the
+    ; arcade ($EC81) starts the death from lying down instead of a miss.
+    lda player_hit
+    bne @clock_done
+    lda ap_state
+    cmp #ap_state_knockback
+    bne :+
+    lda ap_kb_dying
+    bne @clock_done
+:
     jsr tick_campaign_clock
+    lda player_hit
+    beq @clock_done
+    lda #0
+    sta player_hit
+    jsr ap_time_up
+@clock_done:
+.else
+    jsr tick_campaign_clock
+.endif
     lda player_hit
     beq @check_goal
     lda #ap_armor_dead
@@ -746,6 +1045,10 @@ ap_update_frame:
     plp
     lda ap_key_collected
     beq @camera_and_submit
+.ifdef REVG_STAGE1
+    lda ap_clear_seq
+    bne @camera_and_submit
+.endif
     jmp show_course_clear
 @non_boss_goal:
     plp
@@ -767,6 +1070,7 @@ ap_update_frame:
 @vert_cp_hit:
     lda #1
     sta checkpoint_reached
+    jsr reset_campaign_clock
     inc campaign_hud_dirty
 @check_vert_goal:
     lda sd_flags
@@ -779,6 +1083,13 @@ ap_update_frame:
 @camera_and_submit:
     lda ap_boss_lock
     beq @unlock_camera
+    lda sd_flags
+    and #sd_flag_boss_follow
+    beq @locked_camera
+    lda #1                     ; Scroll on to the end of the stage, then stay there.
+    jsr ap_pan_camera
+    jmp submit_frame
+@locked_camera:
     jsr ap_update_cam_y
     jsr draw_sprites
     jmp submit_frame
@@ -787,6 +1098,104 @@ ap_update_frame:
     jmp submit_frame
 
 ; 16-bit X and Y camera follower for both horizontal and vertical arcade stages.
+.ifdef REVG_STAGE1
+; Arcade $8001: the camera keeps the player at X - camera X = 128. Right of that it
+; catches up unless it has already reached the right limit (checked before the move, as
+; at $8015); left of that it follows back until camera X 0 ($8291, $82AE).
+ap_cam_max_step = 4
+ap_follow_camera:
+    sec
+    lda player_x
+    sbc camera_low
+    tay
+    lda player_x+1
+    sbc camera_high
+    bmi @cam_left_far
+    bne @cam_right_far
+    cpy #128
+    beq @cam_none
+    bcc @cam_left
+    lda camera_high
+    cmp stage_cam_x_max_hi
+    bcs @cam_none
+    tya
+    sec
+    sbc #128
+    ldx #1
+    bne @cam_steps
+@cam_right_far:
+    lda camera_high
+    cmp stage_cam_x_max_hi
+    bcs @cam_none
+    lda #ap_cam_max_step
+    ldx #1
+    bne @cam_steps
+@cam_left:
+    lda camera_low
+    ora camera_high
+    beq @cam_none
+    sty ap_steps
+    lda #128
+    sec
+    sbc ap_steps
+    ldx #2
+    bne @cam_steps
+@cam_left_far:
+    lda camera_low
+    ora camera_high
+    beq @cam_none
+    lda #ap_cam_max_step
+    ldx #2
+@cam_steps:
+    ; A = pixels (1 or more), X = direction. pan_directions takes the extra pixels in bits 6-4.
+    cmp #ap_cam_max_step
+    bcc :+
+    lda #ap_cam_max_step
+:
+    sec
+    sbc #1
+    asl a
+    asl a
+    asl a
+    asl a
+    stx ap_steps
+    ora ap_steps
+    jmp ap_pan_camera
+@cam_none:
+    lda #0
+    beq ap_pan_camera
+
+; Arcade $9283, $92A9 (walk) and $93F0, $940F (jump): room between the player and the
+; screen edge toward A (1 right: camera X + 256 - X, 2 left: X - camera X).
+; Returns C clear when the room is under 10 px and Z set when it is exactly 10 px.
+ap_edge_room:
+    cmp #1
+    bne @room_left
+    lda camera_low
+    sec
+    sbc player_x
+    tay
+    lda camera_high
+    sbc player_x+1
+    clc
+    adc #1
+    jmp @room_check
+@room_left:
+    lda player_x
+    sec
+    sbc camera_low
+    tay
+    lda player_x+1
+    sbc camera_high
+@room_check:
+    bne @room_far
+    cpy #10
+    rts
+@room_far:
+    sec
+    lda #1
+    rts
+.else
 ap_follow_camera:
     ; Horizontal axis
     sec
@@ -802,38 +1211,92 @@ ap_follow_camera:
     cpy #64
     bcc @cam_left
     lda #0
-    beq @cam_x_ready
+    beq ap_pan_camera
 @cam_right:
     lda #1
-    bne @cam_x_ready
+    bne ap_pan_camera
 @cam_left:
     lda #2
-@cam_x_ready:
+.endif
+; A = horizontal pan direction (0 none, 1 right, 2 left). The vertical axis follows the player.
+ap_pan_camera:
     sta pan_directions
 
-    ; Vertical axis: follow 16-bit player_y toward screen Y = 160
+    ; Vertical axis: follow 16-bit player_y toward screen Y = 160.
+    ; In REVG_STAGE1, track up to 5 px/frame (pan_y_steps = 0..4 extra) so vertical
+    ; camera keeps up with Arthur's max fall speed (5 px/f) off towers (Stage 2/5/6).
     jsr ap_update_cam_y
+.ifdef REVG_STAGE1
+    lda #0
+    sta pan_y_steps
+.endif
     sec
     lda player_feet
     sbc ap_cam_y_lo
     tay
     lda ap_player_y_hi
     sbc ap_cam_y_hi
-    bmi @cam_up
-    bne @cam_down
+    bmi @cam_up_far
+    bne @cam_down_far
     cpy #160
     beq @cam_y_ready
     bcc @cam_up
 @cam_down:
+.ifdef REVG_STAGE1
+    tya
+    sec
+    sbc #160
+    cmp #5
+    bcc :+
+    lda #5
+:
+    sec
+    sbc #1
+    sta pan_y_steps
+.endif
     lda #$04
     bne @cam_apply_y
+@cam_down_far:
+.ifdef REVG_STAGE1
+    lda #4
+    sta pan_y_steps
+.endif
+    lda #$04
+    bne @cam_apply_y
+@cam_up_far:
+.ifdef REVG_STAGE1
+    lda #4
+    sta pan_y_steps
+.endif
+    lda #$08
+    bne @cam_apply_y
 @cam_up:
+.ifdef REVG_STAGE1
+    lda #160
+    sec
+    sbc player_feet
+    clc
+    adc ap_cam_y_lo
+    cmp #5
+    bcc :+
+    lda #5
+:
+    sec
+    sbc #1
+    sta pan_y_steps
+.endif
     lda #$08
 @cam_apply_y:
     ora pan_directions
     sta pan_directions
 @cam_y_ready:
+.ifdef REVG_STAGE1
+    jsr prepare_pan_steps
+    ldx #2
+    jsr call_bank50_bg
+.else
     jsr prepare_pan
+.endif
     lda pan_x
     sta camera_low
     lda pan_x+1
@@ -850,9 +1313,57 @@ ap_update_platforms:
     sta plat_dy,x
     lda plat_type,x
     cmp #plat_moving_h
-    beq @do_moving_h
+    bne :+
+    jmp @do_moving_h
+:
     cmp #plat_moving_v
-    beq @do_moving_v
+    bne :+
+    jmp @do_moving_v
+:
+    cmp #4                      ; plat_falling (arcade support $03 var 1: drops 3 px/F when stood on)
+    beq @do_falling
+    jmp @next_plat
+@do_falling:
+    lda plat_phase,x
+    bne @fall_drop
+    cpx ap_riding_plat
+    bne @fall_done
+    lda #1
+    sta plat_phase,x
+@fall_drop:
+    ; Revision G support $03 var 1 ($58FC dir=2): drops at 3 px/frame carrying Arthur.
+    lda plat_y,x
+    clc
+    adc #3
+    sta plat_y,x
+    bcc :+
+    inc plat_y_hi,x
+:
+    lda #3
+    sta plat_dy,x
+    lda plat_timer,x
+    clc
+    adc #3
+    sta plat_timer,x
+    cmp plat_span,x
+    bcc @fall_done
+    ; Reached bottom of drop: reset back to exact starting Y so player is never soft-locked.
+    lda plat_y,x
+    sec
+    sbc plat_timer,x
+    sta plat_y,x
+    bcs :+
+    dec plat_y_hi,x
+:
+    lda #0
+    sta plat_timer,x
+    sta plat_phase,x
+    sta plat_dy,x
+    cpx ap_riding_plat
+    bne @fall_done
+    lda #$ff
+    sta ap_riding_plat
+@fall_done:
     jmp @next_plat
 @do_moving_h:
     lda plat_phase,x
@@ -904,7 +1415,9 @@ ap_update_platforms:
 @next_plat:
     inx
     cpx #ap_max_plats
-    bne @plat_loop
+    beq :+
+    jmp @plat_loop
+:
     rts
 
 ap_carry_player_on_platform:
@@ -933,14 +1446,17 @@ ap_carry_player_on_platform:
 
 ; --- Ground state: walk, crouch, ladder entry, shoot lock, jump ---
 ap_step_ground:
-    lda pad
+.ifdef REVG_STAGE1
+    jmp ap_step_ground_revg
+.endif
+    lda ap_pad
     and #$08                    ; Up
     beq @check_ladder_down
     jsr ap_try_enter_ladder_up
     bcc @check_ladder_down
     rts
 @check_ladder_down:
-    lda pad
+    lda ap_pad
     and #$04                    ; Down
     beq @not_crouching
     jsr ap_try_enter_ladder_down
@@ -949,118 +1465,643 @@ ap_step_ground:
 @enter_crouch:
     lda #1
     sta ap_crouch
-    jmp @check_ground_jump
+    jmp @check_ground_support
 @not_crouching:
     lda #0
     sta ap_crouch
-@check_ground_jump:
-    lda ap_crouch
-    bne @check_ground_walk
-    lda pressed
-    and #$80
-    beq @check_ground_walk
-    lda #0
-    sta ap_air_dir
-    lda #$ff
-    sta ap_riding_plat
-    lda ap_shoot_lock
-    bne @begin_air_jump
-    lda pad
-    and #3
-    cmp #1
-    beq @lock_right
-    cmp #2
-    beq @lock_left
-    bne @begin_air_jump
-@lock_right:
-    lda #0
-    sta player_left
-    lda #1
-    sta ap_air_dir
-    bne @begin_air_jump
-@lock_left:
-    lda #1
-    sta player_left
-    lda #2
-    sta ap_air_dir
-@begin_air_jump:
-    lda #ap_state_air
-    sta ap_state
-    lda #0
-    sta jump_step
-    jmp ap_step_air_vertical
-
-@check_ground_walk:
-    lda ap_crouch
-    bne @check_ground_support
+    jsr ap_update_move_dir
+    bcs @check_ground_support
     lda ap_shoot_lock
     bne @check_ground_support
-    lda pad
-    and #3
-    beq @check_ground_support
-    cmp #3
-    beq @check_ground_support
-    cmp #1
-    bne @walk_left
-    lda #0
-    sta player_left
-    jsr ap_move_right_1px
-    jmp @check_ground_support
-@walk_left:
-    lda #1
-    sta player_left
-    jsr ap_move_left_1px
+    jsr ap_walk_step
 
 @check_ground_support:
     jsr ap_check_support
-    bcs @ground_done
+    bcs @check_ground_jump
+    jmp ap_begin_fall
+@check_ground_jump:
+    lda ap_crouch
+    bne @ground_done
+    lda ap_pressed
+    and #$80
+    beq @ground_done
+    ; The jump keeps the walking direction. A direction pressed with the jump in the
+    ; same update has not been held for two updates yet, so that jump goes straight up.
+    lda ap_move_dir
+    sta ap_air_dir
+    lda #$ff
+    sta ap_riding_plat
     lda #ap_state_air
     sta ap_state
     lda #0
-    sta ap_air_dir
-    sta ap_crouch
-    lda #$ff
-    sta ap_riding_plat
-    lda #jump_fall
-    sta jump_step
+    sta ap_jump_phase
 @ground_done:
     rts
 
-; --- Air state: fixed horizontal velocity, ceiling, landing ---
-ap_step_air:
-    lda ap_air_dir
-    cmp #1
-    bne @air_not_right
-    jsr ap_move_right_1px
-    jmp ap_step_air_vertical
-@air_not_right:
-    cmp #2
-    bne ap_step_air_vertical
-    jsr ap_move_left_1px
+.ifdef REVG_STAGE1
+; Arcade $8FDF standing: up and down ($908B), shot ($8F71), direction ($9233), walk
+; ($9265), ground ($9034), jump ($907B). Crouching ($9017): up and down, getting up
+; ($98AB), jump, shot, ground. Crouching does not walk, and its jump goes straight up.
+; The ladder is a flag of the ground state in the arcade ($0526); the FC keeps it as
+; ap_state_ladder and runs this same update for it. On the ladder the stick climbs
+; ($91CF) and nothing else happens: no walk, no jump, no shot.
+ap_step_ground_revg:
+    lda ap_crouch
+    bne @crouching
+    jsr ap_revg_stick
+    bcc @stick_done
+    lda ap_state
+    cmp #ap_state_ladder
+    bne @stick_done
+    rts
+@stick_done:
+    lda ap_state
+    cmp #ap_state_ladder
+    bne :+
+    jmp ap_ladder_move
+:
+    jsr ap_shot_pose
+    jsr ap_update_move_dir
+    bcs @support
+    lda ap_shoot_lock
+    bne @support
+    jsr ap_walk_step
+@support:
+    jsr ap_revg_ground
+    bcs :+
+    jmp ap_begin_fall
+:
+    jmp ap_revg_jump_check
+@crouching:
+    lda #0
+    sta ap_move_dir
+    jsr ap_revg_stick
+    bcs @release
+    lda ap_state
+    cmp #ap_state_ladder
+    bne @crouch_diag_turn
+    lda #0                      ; $9023
+    sta ap_shot_phase
+    sta ap_crouch
+    jmp ap_ladder_move
+@crouch_diag_turn:
+    ; While crouching (including crouch-shooting) and holding diagonal Down+Left/Right,
+    ; allow immediately turning to face the opposite direction while staying crouched.
+    lda ap_crouch
+    beq @crouch_on
+    lda ap_pad
+    and #$02                    ; Left
+    bne @crouch_diag_l
+    lda ap_pad
+    and #$01                    ; Right
+    beq @crouch_on
+    lda #0
+    beq @crouch_diag_set
+@crouch_diag_l:
+    lda #1
+@crouch_diag_set:
+    cmp player_left
+    beq @crouch_on
+    sta player_left
+    lda #0
+    sta ap_shoot_lock
+    sta ap_shot_phase
+    beq @crouch_on
+@release:
+    jsr ap_crouch_release       ; $902A
+@crouch_on:
+    jsr ap_revg_jump_check
+    jsr ap_shot_pose
+    lda ap_state
+    cmp #ap_state_air
+    beq @done
+    jsr ap_revg_ground
+    bcs @done
+    jmp ap_begin_fall
+@done:
+    rts
 
-ap_step_air_vertical:
-    ldx jump_step
-    lda jump_delta,x
-    bmi @air_rising
-    jsr ap_add_player_y
-    jsr ap_advance_jump_step
+; Arcade $9034: C set when the player stands on something, and then the feet go onto its
+; surface ($904F).
+ap_revg_ground:
     jsr ap_check_support
-    bcc @air_done
+    bcc :+
     lda ap_tile_row_top
     sta player_feet
     lda ap_tile_row_top_hi
     sta ap_player_y_hi
-    lda #ap_state_ground
-    sta ap_state
-    lda #$ff
-    sta jump_step
-    lda #0
-    sta ap_air_dir
-@air_done:
+    sec
+:
     rts
 
-@air_rising:
+; Arcade $908B: up or down held in this update and the previous one, up first. Returns C
+; as the arcade does: set when neither is held, while a ladder is being entered or left,
+; and on entering a ladder with up; clear otherwise.
+; - Up ($909E): a ladder tile at the player's height ($9174) puts the player on it, once
+;   per press (ap_stick 3). Without one, on the ladder the top exit counts ($90D2);
+;   off it, up stands up from a crouch ($90BC).
+; - Down ($9133): a ladder tile 18 px lower ($91AD) puts a player who is not on a ladder
+;   onto it 14 px lower and starts the climb-down ($9101). Without one, the player is off
+;   the ladder and crouches, once per press (ap_stick 4) ($9157).
+ap_revg_stick:
+    jsr ap_held_buttons
+    and #$08
+    beq @not_up
+    lda #<-15                   ; the tile at the player's height
+    jsr ap_ladder_at
+    bcc @up_no_ladder
+    lda #3                      ; $90A3
+    cmp ap_stick
+    beq @clear
+    sta ap_stick
+    lda #ap_state_ladder
+    sta ap_state
+    lda #0
+    sta ap_crouch
+    sta ap_shoot_lock
+    sta ap_move_dir
+    sec
+    rts
+@up_no_ladder:
+    lda ap_state
+    cmp #ap_state_ladder
+    beq @top_exit
+    lda #3                      ; $90BC
+    cmp ap_stick
+    beq @clear
+    sta ap_stick
+    lda #0
+    sta ap_crouch
+@clear:
+    clc
+    rts
+@top_exit:
+    ; $90D2: 17 updates in place, then off the ladder.
+    lda ap_ladder_anim
+    cmp #$11
+    beq :+
+    inc ap_ladder_anim
+    sec
+    rts
+:
+    lda #0
+    sta ap_ladder_anim
+    lda #ap_state_ground
+    sta ap_state
+    sec
+    rts
+@not_up:
+    jsr ap_held_buttons
+    and #$04
+    beq @neither
+    lda #3                      ; the tile 18 px lower
+    jsr ap_ladder_at
+    bcc @down_no_ladder
+    lda ap_stick                ; $9138
+    cmp #4
+    beq @on_ladder
+    lda ap_state
+    cmp #ap_state_ladder
+    beq @on_ladder
+    lda #4
+    sta ap_stick
+    lda #14
     jsr ap_add_player_y
+    lda #ap_state_ladder
+    sta ap_state
+    lda #0
+    sta ap_crouch
+    sta ap_move_dir
+    beq @climb_down_anim
+@on_ladder:
+    lda ap_ladder_anim          ; $916D
+    bne @climb_down_anim
+    clc
+    rts
+@climb_down_anim:
+    ; $9101: 17 updates from the first, then the climb.
+    lda ap_ladder_anim
+    bne :+
+    lda #$11
+    sta ap_ladder_anim
+:
+    dec ap_ladder_anim
+    beq @clear
+    sec
+    rts
+@down_no_ladder:
+    lda ap_state                ; $9157
+    cmp #ap_state_ladder
+    bne :+
+    lda #ap_state_ground
+    sta ap_state
+:
+    lda #4
+    cmp ap_stick
+    beq @clear
+    sta ap_stick
+    lda #1
+    sta ap_crouch
+    clc
+    rts
+@neither:
+    sta ap_stick
+    sec
+    rts
+
+; Arcade $9174/$91AD: C set when the map cell at player_feet + A (signed) is a ladder,
+; and then X moves onto the ladder's centre line, the edge it shares with the other ladder
+; column. The arcade tile at height Y is FC row (255 - Y) / 16 = (feet + 1) / 16, and the
+; converter puts each ladder cell one row higher, so the arcade's own height is A = -15
+; and 18 px lower is A = +3.
+ap_ladder_at:
+    tax
+    clc
+    adc player_feet
+    sta ap_probe_y
+    txa
+    and #$80
+    beq :+
+    lda #$ff
+:
+    adc ap_player_y_hi
+    sta ap_probe_y_hi
+    lda player_x
+    sta ap_probe_x
+    lda player_x+1
+    sta ap_probe_x+1
+    jsr ap_tile_type_at
+    cmp #tile_type_ladder
+    beq :+
+    clc
+    rts
+:
+    ; Snap to the left edge of this column, or to the right edge when the ladder
+    ; continues in the next column.
+    lda player_x
+    and #$f0
+    sta player_x
+    lda ap_probe_x
+    clc
+    adc #16
+    sta ap_probe_x
+    bcc :+
+    inc ap_probe_x+1
+:
+    jsr ap_tile_type_at
+    cmp #tile_type_ladder
+    bne :+
+    lda player_x
+    clc
+    adc #16
+    sta player_x
+    bcc :+
+    inc player_x+1
+:
+    sec
+    rts
+
+; Arcade $91CF: 1.375 px up ($0160) after up, else down ($FEA0).
+ap_ladder_move:
+    lda ap_stick
+    cmp #3
+    bne @down
+    lda ap_y_frac
+    clc
+    adc #$60
+    sta ap_y_frac
+    lda #$ff                    ; feet go up by 1, and by 2 with the carry
+    bcc :+
+    lda #$fe
+:
+    jmp ap_add_player_y
+@down:
+    lda ap_y_frac
+    clc
+    adc #$a0
+    sta ap_y_frac
+    lda #2                      ; height + $FE + carry
+    bcc :+
+    lda #1
+:
+    jmp ap_add_player_y
+
+; A = the buttons held in this update and the previous one.
+ap_held_buttons:
+    lda ap_pressed
+    eor #$ff
+    and ap_pad
+    rts
+
+; Arcade $98AB, crouching with neither up nor down held. A direction that the player does
+; not face turns them; the facing direction stands them up after ap_crouch_wait updates
+; (7 after the first time). With no direction they stand up 15 updates after the pose
+; ends. The count shares the shot phase ($0505) with the pose.
+ap_crouch_release:
+    jsr ap_held_dir
+    beq @no_dir
+    sec
+    sbc #1
+    cmp player_left
+    beq @facing
+    sta player_left
+    lda #0
+    sta ap_shoot_lock
+    sta ap_shot_phase
+    rts
+@facing:
+    lda ap_shoot_lock
+    bne @wait
+    lda ap_crouch_wait
+    beq @stand_now
+    dec ap_crouch_wait
+    bne @wait
+@stand_now:
+    lda #7
+    sta ap_crouch_wait
+    lda #0
+    sta ap_crouch
+@wait:
+    rts
+@no_dir:
+    lda ap_shoot_lock
+    bne @wait
+    lda ap_shot_phase
+    bne :+
+    lda #15
+    sta ap_crouch_wait
+    inc ap_shot_phase
+:
+    dec ap_crouch_wait
+    bne @wait
+    lda #0
+    sta ap_crouch
+    sta ap_shot_phase
+    rts
+
+; Arcade $907B: a jump press starts the jump in the walking direction and clears the shot
+; phase.
+ap_revg_jump_check:
+    lda ap_pressed
+    and #$80
+    beq @no_jump
+    lda ap_move_dir
+    sta ap_air_dir
+    lda #$ff
+    sta ap_riding_plat
+    lda #ap_state_air
+    sta ap_state
+    lda #0
+    sta ap_jump_phase
+    sta ap_shot_phase
+    lda #snd_se_jump
+    jsr call_bank8_play_se
+@no_jump:
+    rts
+.endif
+
+; Arcade $9233: a direction counts once it is held in this update and the previous one,
+; left before right.
+; Returns C set when the player must not walk in this update.
+ap_update_move_dir:
+    jsr ap_held_dir
+    beq @no_dir
+    cmp ap_move_dir
+    beq @same_dir
+    ; A new direction turns the player and walks in the same update (CLRB at $9263).
+    sta ap_move_dir
+    jsr ap_face_dir
+.ifdef REVG_STAGE1
+    ; Turning ends the shot pose ($9259).
+    lda #0
+    sta ap_shoot_lock
+.endif
+@same_dir:
+    clc
+    rts
+@no_dir:
+    sta ap_move_dir
+    sec
+    rts
+
+; A = 2 when left is held for two updates, else 1 for right, else 0 (Z set).
+ap_held_dir:
+    lda ap_pressed
+    eor #$ff
+    and ap_pad
+    tax
+    and #$02
+    bne @held_left
+    txa
+    and #$01
+    rts
+@held_left:
+    lda #2
+    rts
+
+; A = 1 (right) or 2 (left).
+ap_face_dir:
+    sec
+    sbc #1
+    sta player_left
+    rts
+
+; Arcade $92DA with the walk table $93B6: 288/256 px per update.
+ap_walk_speed_frac = $20
+ap_walk_step:
+.ifdef REVG_STAGE1
+    ; No step into a tombstone ($9271, $9298): the probe is 1 px ahead and 1 px up.
+    ldx #1
+    lda ap_move_dir
+    cmp #1
+    beq :+
+    ldx #$ff
+:
+    txa
+    jsr ap_tomb_probe_ahead
+    bcc :+
+    rts
+:
+    ; No step within 10 px of the screen edge ($9283, $92A9).
+    lda ap_move_dir
+    jsr ap_edge_room
+    bcs :+
+    rts
+:
+.endif
+    lda ap_move_dir
+    cmp #1
+    bne @walk_left
+    lda ap_x_frac
+    clc
+    adc #ap_walk_speed_frac
+    sta ap_x_frac
+    bcc :+
+    jsr ap_move_right_1px
+:
+    jmp ap_move_right_1px
+@walk_left:
+    lda ap_x_frac
+    sec
+    sbc #ap_walk_speed_frac
+    sta ap_x_frac
+    bcs :+
+    jsr ap_move_left_1px
+:
+    jmp ap_move_left_1px
+
+; Arcade $93C2, copied into the record on landing ($953E) and at the start ($8F6B).
+ap_reset_velocity:
+    lda #0
+    sta ap_vx
+    sta ap_vx+2
+    sta ap_vy+2
+    lda #$80
+    sta ap_vx+1
+    lda #4
+    sta ap_vy
+    lda #$40
+    sta ap_vy+1
+    rts
+
+; Walking off an edge (arcade $9055) falls straight down at the reset speed.
+ap_begin_fall:
+    lda #ap_state_air
+    sta ap_state
+    lda #2
+    sta ap_jump_phase
+    lda #0
+    sta ap_air_dir
+.ifndef REVG_STAGE1
+    sta ap_crouch               ; the arcade keeps $051F while falling off ($9055)
+.endif
+    lda #$ff
+    sta ap_riding_plat
+    jmp ap_reset_velocity
+
+; --- Air state: arcade jump ($93CA, $942B rise, $946A fall, $952D landing) ---
+ap_jump_vx_accel = $0fa0        ; $93BA: added while rising, taken off while falling
+ap_jump_gravity = $3d90
+ap_knock_vx_accel = $0df0       ; $9A59, the knockback
+ap_knock_gravity = $4590
+ap_zombie_box_x = 9             ; $F122: X -9 to +9
+ap_zombie_box_below = 19        ; height -19 to +19, crouching -19 to +13 ($F1BA)
+ap_zombie_box_crouch_above = 13
+; $F6BE: the miss when the height above the camera is 32 or less. player_feet is
+; 254 - height (the start stands at height 62, feet 192).
+ap_pit_feet = 254 - 32
+ap_jump_vy_max = 5
+ap_step_air:
+.ifdef REVG_STAGE1
+    ; $93CA, before every phase: within 10 px of the screen edge the jump loses its
+    ; sideways direction. A jump with a direction also clears the crouch and the stick
+    ; ($93FF); a straight-up jump from a crouch keeps the crouch.
+    lda ap_air_dir
+    beq :+
+    lda #0
+    sta ap_crouch
+    sta ap_stick
+    lda ap_air_dir
+    jsr ap_edge_room
+    bcc @air_edge
+    bne :+
+@air_edge:
+    lda #0
+    sta ap_air_dir
+:
+.endif
+    lda ap_jump_phase
+    bne @air_moving
+    ; The update after the press only starts the jump ($9415), which ends the shot pose.
+    inc ap_jump_phase
+.ifdef REVG_STAGE1
+    lda #0
+    sta ap_shoot_lock
+.endif
+    rts
+@air_moving:
+    ; Only the facing follows the controller in the air ($9572).
+    jsr ap_held_dir
+    beq :+
+    jsr ap_face_dir
+:
+.ifdef REVG_STAGE1
+    jsr ap_shot_pose            ; $9433, $9472
+.endif
+; The moves of the jump without the controller, shared with the knockback ($9436, $9475).
+ap_air_motion:
+    jsr ap_air_move_x
+    lda ap_jump_phase
+    cmp #1
+    beq ap_air_rise
+    jmp ap_air_fall
+
+; The acceleration table ($0523): $93BA for the jump and the fall off an edge, $9A59
+; for the knockback. Y = 1 in the knockback.
+ap_air_table:
+    ldy #0
+    lda ap_state
+    cmp #ap_state_knockback
+    bne :+
+    iny
+:
+    rts
+ap_air_accel_lo: .byte <ap_jump_vx_accel, <ap_knock_vx_accel
+ap_air_accel_hi: .byte >ap_jump_vx_accel, >ap_knock_vx_accel
+ap_air_gravity_lo: .byte <ap_jump_gravity, <ap_knock_gravity
+ap_air_gravity_hi: .byte >ap_jump_gravity, >ap_knock_gravity
+
+ap_air_rise:
+    ; Height += vy ($94B0): feet go up by the integer part and the fraction's carry.
+    lda ap_y_frac
+    clc
+    adc ap_vy+1
+    sta ap_y_frac
+    lda #0
+    adc ap_vy
+    eor #$ff
+    clc
+    adc #1
+    jsr ap_add_player_y
+.ifndef REVG_STAGE1
+    jsr ap_air_ceiling
+    bcs @air_rise_done
+.endif
+    ; vx += accel, vy -= gravity ($94EA). The rise ends when vy is below the gravity.
+    jsr ap_air_table
+    lda ap_vx+2
+    clc
+    adc ap_air_accel_lo,y
+    sta ap_vx+2
+    lda ap_vx+1
+    adc ap_air_accel_hi,y
+    sta ap_vx+1
+    bcc :+
+    inc ap_vx
+:
+    lda ap_vy+2
+    sec
+    sbc ap_air_gravity_lo,y
+    sta ap_vy+2
+    lda ap_vy+1
+    sbc ap_air_gravity_hi,y
+    sta ap_vy+1
+    bcs :+
+    dec ap_vy
+:
+    lda ap_vy
+    bne @air_rise_done
+    lda ap_vy+1
+    cmp ap_air_gravity_hi,y
+    bcs @air_rise_done
+    lda #2
+    sta ap_jump_phase
+@air_rise_done:
+    rts
+
+; The head hits a solid cell while rising: start falling from below it.
+; The arcade rise has no ceiling test; section 0 has no ceilings.
+ap_air_ceiling:
     lda player_feet
     sec
     sbc #player_height
@@ -1068,14 +2109,14 @@ ap_step_air_vertical:
     lda ap_player_y_hi
     sbc #0
     sta ap_probe_y_hi
-    bmi @air_advance_rise
+    bmi @no_ceiling
     lda player_x
     sta ap_probe_x
     lda player_x+1
     sta ap_probe_x+1
     jsr ap_tile_type_at
     cmp #tile_type_solid
-    bne @air_advance_rise
+    bne @no_ceiling
     lda ap_probe_y
     and #$f0
     clc
@@ -1084,32 +2125,131 @@ ap_step_air_vertical:
     lda ap_probe_y_hi
     adc #0
     sta ap_player_y_hi
-    lda #jump_fall
-    sta jump_step
+    lda #2
+    sta ap_jump_phase
+    sec
     rts
-@air_advance_rise:
-    jmp ap_advance_jump_step
+@no_ceiling:
+    clc
+    rts
 
-ap_advance_jump_step:
-    ldx jump_step
-    inx
-    cpx #jump_length
-    bcc :+
-    dex
+ap_air_fall:
+    ; Height -= vy ($94BD): feet go down by the integer part and the fraction's borrow.
+    lda ap_y_frac
+    sec
+    sbc ap_vy+1
+    sta ap_y_frac
+    lda ap_vy
+    bcs :+
+    adc #1                      ; borrow from the fraction (C is clear here)
 :
-    stx jump_step
+    jsr ap_add_player_y
+    jsr ap_check_support
+    bcc @air_fall_accel
+    lda ap_tile_row_top
+    sta player_feet
+    lda ap_tile_row_top_hi
+    sta ap_player_y_hi
+.ifdef REVG_STAGE1
+    ; $9532: in the knockback the landing only moves on to the next step.
+    lda ap_state
+    cmp #ap_state_knockback
+    bne :+
+    inc ap_kb_step
+    rts
+:
+.endif
+    lda #ap_state_ground
+    sta ap_state
+    lda #$ff
+    sta jump_step
+    lda #0
+    sta ap_air_dir
+    sta ap_move_dir
+.ifdef REVG_STAGE1
+    sta ap_shoot_lock           ; $9544
+    lda #snd_se_land
+    jsr call_bank8_play_se
+.endif
+    jmp ap_reset_velocity
+@air_fall_accel:
+    ; $950C keeps vx when its 16-bit fraction would turn negative.
+    jsr ap_air_table
+    lda ap_vx+2
+    sec
+    sbc ap_air_accel_lo,y
+    tax
+    lda ap_vx+1
+    sbc ap_air_accel_hi,y
+    bmi :+
+    sta ap_vx+1
+    stx ap_vx+2
+:
+    lda ap_vy
+    cmp #ap_jump_vy_max
+    bcs @air_fall_done
+    lda ap_vy+2
+    clc
+    adc ap_air_gravity_lo,y
+    sta ap_vy+2
+    lda ap_vy+1
+    adc ap_air_gravity_hi,y
+    sta ap_vy+1
+    bcc @air_fall_done
+    inc ap_vy
+@air_fall_done:
+    rts
+
+; X += vx toward ap_air_dir ($94CA right, $94A3 left), one pixel at a time for the walls.
+ap_air_move_x:
+    lda ap_air_dir
+    beq @air_x_done
+    cmp #1
+    bne @air_x_left
+    lda ap_x_frac
+    clc
+    adc ap_vx+1
+    sta ap_x_frac
+    lda ap_vx
+    adc #0
+    sta ap_steps
+    beq @air_x_done
+:
+    jsr ap_move_right_1px
+    dec ap_steps
+    bne :-
+@air_x_done:
+    rts
+@air_x_left:
+    lda ap_x_frac
+    sec
+    sbc ap_vx+1
+    sta ap_x_frac
+    lda ap_vx
+    bcs :+
+    adc #1                      ; borrow from the fraction (C is clear here)
+:
+    sta ap_steps
+    beq @air_x_done
+:
+    jsr ap_move_left_1px
+    dec ap_steps
+    bne :-
     rts
 
 ; --- Ladder state: vertical climbing only (16-bit Y safe) ---
 ap_step_ladder:
+.ifdef REVG_STAGE1
+    jmp ap_step_ground_revg
+.endif
     lda #0
     sta ap_crouch
     lda #$ff
     sta ap_riding_plat
-    lda pad
+    lda ap_pad
     and #$08
     bne @climb_up
-    lda pad
+    lda ap_pad
     and #$04
     bne @climb_down
     rts
@@ -1164,13 +2304,7 @@ ap_step_ladder:
 @check_still_ladder:
     cmp #tile_type_ladder
     beq @ladder_done
-    lda #ap_state_air
-    sta ap_state
-    lda #0
-    sta ap_air_dir
-    lda #jump_fall
-    sta jump_step
-    rts
+    jmp ap_begin_fall
 
 ap_try_enter_ladder_up:
     lda player_x
@@ -1231,6 +2365,9 @@ ap_snap_to_ladder:
 
 ; --- Knockback state after losing armor ---
 ap_step_knockback:
+.ifdef REVG_STAGE1
+    jmp ap_step_knock_revg
+.endif
     lda #$ff
     sta ap_riding_plat
     lda ap_kb_dir
@@ -1259,13 +2396,7 @@ ap_step_knockback:
 @kb_finish:
     jsr ap_check_support
     bcs @kb_land
-    lda #ap_state_air
-    sta ap_state
-    lda #0
-    sta ap_air_dir
-    lda #jump_fall
-    sta jump_step
-    rts
+    jmp ap_begin_fall
 @kb_land:
     lda ap_tile_row_top
     sta player_feet
@@ -1277,6 +2408,101 @@ ap_step_knockback:
     sta jump_step
 @kb_done:
     rts
+
+.ifdef REVG_STAGE1
+; Arcade state 3 ($995F, the knockback $9975 and the death $9AA8). ap_kb_step:
+;   0  the hurt only ($997F): 120 blink updates, the speeds reset
+;   1  away from the hit, facing that way ($99ED, $9A12), the speeds reset
+;   2  the jump's rise and fall with the $9A59 table, no controller and no shot, until
+;      the landing ($9436, $9475)
+;   3  the hurt stands up without the armor ($99FB); the death lies down ($9A61)
+;   4  the death: 20 updates ($9A78)
+;   5  the death: 40 more updates, then the miss ($9A8D sets $90)
+ap_step_knock_revg:
+    lda ap_kb_step
+    bne @knock_dir
+    lda #ap_invuln_frames
+    sta ap_invuln
+    jsr ap_reset_velocity
+    inc ap_kb_step
+    jmp @knock_after
+@knock_dir:
+    cmp #1
+    bne @knock_air
+    lda ap_kb_dir
+    sta ap_air_dir
+    sec
+    sbc #1
+    sta player_left
+    jsr ap_reset_velocity
+    lda #1
+    sta ap_jump_phase
+    inc ap_kb_step
+    jmp @knock_after
+@knock_air:
+    cmp #2
+    bne @knock_landed
+    jsr ap_air_motion
+    jmp @knock_after
+@knock_landed:
+    cmp #3
+    bne @knock_wait
+    lda ap_kb_dying
+    bne @knock_lie
+    lda #ap_state_ground
+    sta ap_state
+    lda #$ff
+    sta jump_step
+    lda #0
+    sta ap_shot_phase
+    sta ap_jump_phase
+    jsr ap_reset_velocity
+    jmp @knock_after
+@knock_lie:
+    ; Steps 3 and 4 run on into the next step in the same update ($9A76, $9A8B).
+    lda #20
+    sta ap_crouch_wait          ; the arcade counts in $0520 too
+    inc ap_kb_step
+    jmp @knock_count
+@knock_wait:
+    cmp #4
+    bne @knock_last
+@knock_count:
+    dec ap_crouch_wait
+    bne @knock_after
+    lda #40
+    sta ap_crouch_wait
+    inc ap_kb_step
+    ; $8D22 with B = 2: the size class $050F goes from 1 to 2, which lowers the player
+    ; by 8 px (the $8D58 row).
+    lda #8
+    jsr ap_add_player_y
+@knock_last:
+    lda ap_crouch_wait
+    beq @knock_miss
+    dec ap_crouch_wait
+    jmp @knock_after
+@knock_miss:
+    lda #1
+    sta player_hit
+@knock_after:
+    ; $996B after every step: no crouch and no stick, and within 10 px of the screen
+    ; edge on the facing side the flight loses its direction ($93E5, $9405).
+    lda #0
+    sta ap_crouch
+    sta ap_stick
+    lda player_left
+    clc
+    adc #1
+    jsr ap_edge_room
+    bcc :+
+    bne @knock_done
+:
+    lda #0
+    sta ap_air_dir
+@knock_done:
+    rts
+.endif
 
 ; --- Horizontal movement with solid wall check ---
 ap_move_right_1px:
@@ -1306,7 +2532,11 @@ ap_move_right_1px:
 :
     lda player_x
     clc
+.ifdef REVG_STAGE1
+    adc #8
+.else
     adc #6
+.endif
     sta ap_probe_x
     lda player_x+1
     adc #0
@@ -1350,7 +2580,11 @@ ap_move_left_1px:
     dec player_x
     lda player_x
     sec
+.ifdef REVG_STAGE1
+    sbc #8
+.else
     sbc #6
+.endif
     sta ap_probe_x
     lda player_x+1
     sbc #0
@@ -1365,6 +2599,24 @@ ap_move_left_1px:
     rts
 
 ap_check_side_wall:
+.ifdef REVG_STAGE1
+    ; Arcade $8B7D (right wall) / $8BAF (left wall) probe a single height: player_Y - 8.
+    ; Because map rows are stored 1 row above visual tiles and player_feet + arcade_Y = const,
+    ; arcade_Y - 8 maps exactly to FC map_row = (player_feet - 9) / 16.
+    ; Probing higher (e.g. -22) falsely blocks stepped castle overhangs in Stage 5 and Stage 6.
+    lda player_feet
+    sec
+    sbc #9
+    sta ap_probe_y
+    lda ap_player_y_hi
+    sbc #0
+    sta ap_probe_y_hi
+    jsr ap_tile_type_at
+    cmp #tile_type_solid
+    beq @wall_hit
+    clc
+    rts
+.else
     lda player_feet
     sec
     sbc #2
@@ -1391,20 +2643,74 @@ ap_check_side_wall:
     jsr ap_tile_type_at
     cmp #tile_type_solid
     beq @wall_hit
+    lda ap_crouch
+    bne @wall_clear
+    ; Standing head-height probe (-22 px) prevents walking into 1-tile overhangs.
+    lda player_feet
+    sec
+    sbc #22
+    sta ap_probe_y
+    lda ap_player_y_hi
+    sbc #0
+    sta ap_probe_y_hi
+    jsr ap_tile_type_at
+    cmp #tile_type_solid
+    beq @wall_hit
+@wall_clear:
     clc
     rts
+.endif
 @wall_hit:
     sec
     rts
 
 ; --- Support check: 16-bit dynamic platforms (+/-12 px), then 2D tiles ---
+.ifdef REVG_STAGE1
+ap_foot_probe = 8
+.else
+ap_foot_probe = 4
+.endif
 ap_check_support:
     lda #$ff
     sta ap_riding_plat
     ldx #0
 @check_plat_loop:
     lda plat_type,x
-    beq @next_plat_chk
+    bne :+
+    jmp @next_plat_chk
+:
+    ; Authentic Revision G per-support horizontal hitbox widths ($9EB8):
+    ;   Stage 2 Tower ($03, 64x16 rf_5878): +/-31 px (full 63)
+    ;   Stage 4 & 5 ($05, 48x16 rf_5896):   +/-26 px (full 53)
+    ;   Stage 1 raft ($02) & Stage 2 water bricks ($04): +/-16 px (full 33)
+    lda #16
+    ldy #33
+    pha
+    lda campaign_stage
+    cmp #2
+    bne @plat_chk_s45
+    lda plat_x_hi,x
+    cmp #4                      ; Tower is local X < 1024; Village water channels >= 2432
+    bcs @plat_w_default
+    pla
+    lda #31
+    ldy #63
+    bne @plat_w_ready
+@plat_chk_s45:
+    cmp #4
+    beq @plat_w_orb
+    cmp #5
+    bne @plat_w_default
+@plat_w_orb:
+    pla
+    lda #26
+    ldy #53
+    bne @plat_w_ready
+@plat_w_default:
+    pla
+@plat_w_ready:
+    sta ap_tmp2                 ; half-width
+    sty ap_loop_idx             ; full width + 1
     sec
     lda player_x
     sbc plat_x_lo,x
@@ -1414,20 +2720,26 @@ ap_check_support:
     sta ap_tmp1
     clc
     lda ap_tmp0
-    adc #12
+    adc ap_tmp2
     sta ap_tmp0
     lda ap_tmp1
     adc #0
     bne @next_plat_chk
     lda ap_tmp0
-    cmp #25
+    cmp ap_loop_idx
     bcs @next_plat_chk
-    ; 16-bit vertical crossing: prev_feet <= plat_y and player_feet >= plat_y
+    ; 16-bit vertical crossing: prev_feet <= plat_y + 2 (2px grace for rising platforms)
+    ; and player_feet >= plat_y.
+    lda plat_y,x
+    clc
+    adc #2
+    sta ap_tmp0
     lda plat_y_hi,x
+    adc #0
     cmp ap_prev_feet_hi
     bcc @next_plat_chk
     bne @chk_plat_bot
-    lda plat_y,x
+    lda ap_tmp0
     cmp ap_prev_feet
     bcc @next_plat_chk
 @chk_plat_bot:
@@ -1449,9 +2761,12 @@ ap_check_support:
 @next_plat_chk:
     inx
     cpx #ap_max_plats
-    bne @check_plat_loop
+    beq :+
+    jmp @check_plat_loop
+:
 
-    ; Static 2D tile support (left foot X-4, right foot X+4)
+    ; Static 2D tile support (X - ap_foot_probe, then X + ap_foot_probe). The arcade $8B0A looks at
+    ; X - 8 first and then the tile 16 px to the right ($8C09 and $8BDD for size class 1).
     lda player_feet
     sta ap_probe_y
     and #$f0
@@ -1461,7 +2776,7 @@ ap_check_support:
     sta ap_tile_row_top_hi
     lda player_x
     sec
-    sbc #4
+    sbc #ap_foot_probe
     sta ap_probe_x
     lda player_x+1
     sbc #0
@@ -1470,12 +2785,18 @@ ap_check_support:
     bcs @supported
     lda player_x
     clc
-    adc #4
+    adc #ap_foot_probe
     sta ap_probe_x
     lda player_x+1
     adc #0
     sta ap_probe_x+1
+.ifdef REVG_STAGE1
+    jsr ap_probe_foot
+    bcs @supported
+    jmp ap_tomb_support
+.else
     jmp ap_probe_foot
+.endif
 @supported:
     rts
 
@@ -1493,6 +2814,30 @@ ap_probe_foot:
     sec
     rts
 @foot_oneway:
+.ifdef REVG_STAGE1
+    ; Arcade $8B0A: a floor tile of height H ($448E) holds the feet anywhere from its
+    ; surface down to its in-tile height 0, not only when they come from above. In the FC
+    ; cell that is from offset 14 - H (0 for mt_floor, the cell's offset for mt_floor_top
+    ; and up) to 14. The update then lifts the feet onto the surface ($904F).
+    lda #0
+    cpx #mt_floor_top
+    bcc :+
+    txa
+    sbc #mt_floor_top - 1       ; C is set
+:
+    sta ap_tmp0
+    lda player_feet
+    and #$0f
+    cmp #15
+    bcs @foot_no
+    cmp ap_tmp0
+    bcc @foot_no
+    lda ap_tile_row_top
+    ora ap_tmp0
+    sta ap_tile_row_top
+    sec
+    rts
+.endif
     lda ap_prev_feet_hi
     cmp ap_tile_row_top_hi
     bcc @foot_solid
@@ -1505,6 +2850,15 @@ ap_probe_foot:
     clc
     rts
 @foot_ladder_top:
+.ifdef REVG_STAGE1
+    lda player_feet             ; the top ladder tile is also a floor
+    and #$0f
+    sta ap_tmp0
+    lda #14
+    cmp ap_tmp0
+    bcs @check_above_ladder
+    rts
+.endif
     lda ap_prev_feet_hi
     cmp ap_tile_row_top_hi
     bcc @check_above_ladder
@@ -1541,13 +2895,26 @@ ap_check_hazard:
     lda sd_flags
     and #sd_flag_vertical
     bne @vert_fall_check
+    lda stage_cam_y_max_page
+    bne @vert_fall_check
     lda ap_player_y_hi
     bne @fatal_hazard
     lda player_feet
+.ifdef REVG_STAGE1
+    cmp #ap_pit_feet
+.else
     cmp #232
+.endif
     bcs @fatal_hazard
     jmp @tile_hazard_check
 @vert_fall_check:
+.ifdef REVG_STAGE1
+    ; Arcade $F6BE: only pit-die when at the bottom vertical page of the stage;
+    ; falling from upper tower floors (Stage 2/5/6) is never fatal mid-air.
+    lda pan_y_page
+    cmp stage_cam_y_max_page
+    bcc @tile_hazard_check
+.endif
     ; Fatal if player falls below bottom of viewport (player_y - ap_cam_y >= 236).
     sec
     lda player_feet
@@ -1573,11 +2940,25 @@ ap_check_hazard:
     sta ap_probe_y_hi
     jsr ap_tile_type_at
     cmp #tile_type_hazard
+    bne @tile_hazard_ok
+    lda opt_invincible
     beq @fatal_hazard
+@tile_hazard_ok:
     rts
 @fatal_hazard:
     lda #1
     sta player_hit
+.ifdef REVG_STAGE1
+    ; $F6BE: the miss song, unless Arthur is already dying (it started then).
+    lda ap_state
+    cmp #ap_state_knockback
+    bne :+
+    lda ap_kb_dying
+    bne @hazard_done
+:
+    jmp ap_miss_song
+@hazard_done:
+.endif
     rts
 
 ; --- Tile lookup helper: (ap_probe_x, ap_probe_y_hi:ap_probe_y) -> A = tile_type_* ---
@@ -1595,13 +2976,18 @@ ap_tile_type_at:
     lsr a
     ora ap_tmp0
     tay
-    ldx ap_probe_x+1
+    lda ap_probe_x+1     ; Metatile column = X / 16, up to 255 (16 pages).
+    asl a
+    asl a
+    asl a
+    asl a
+    sta ap_tmp0
     lda ap_probe_x
     lsr a
     lsr a
     lsr a
     lsr a
-    ora page_columns,x
+    ora ap_tmp0
     jsr read_map_cell
     tax
     lda metatile_attr,x
@@ -1610,7 +2996,9 @@ ap_tile_type_at:
 
 ; --- Multi-weapon 16-bit shot pool (Lance 2, Dagger 3, Torch 2 + flame, Shield 2) ---
 ap_update_shots:
+.ifndef REVG_STAGE1
     jsr ap_try_spawn_shot
+.endif
     ldx #0
 @shot_loop:
     stx ap_loop_idx
@@ -1618,9 +3006,56 @@ ap_update_shots:
     bne :+
     jmp @next_shot
 :
+.ifdef REVG_STAGE1
+    ; The game build throws the shot in the player update (ap_throw_shot).
+    cmp #ap_shot_thrown
+    bne :+
+    lda #1                      ; The update after the throw only sets it up ($9C9F).
+    sta ps_active,x
+    jmp @next_shot
+:
+    cmp #ap_shot_spent
+    bne :+
+    dec ps_timer,x
+    beq @revg_reclaim
+    jmp @next_shot
+:
+    lda ps_kind,x
+    cmp #ap_weapon_lance
+    beq @revg_straight
+    cmp #ap_weapon_dagger
+    bne @revg_not_lance
+@revg_straight:
+    jsr ap_step_lance
+    ldx ap_loop_idx
+    bcc :+
+    ; Out of range: two more updates in states 2 and 3 ($9BEB, $9CF1), then gone.
+    lda #ap_shot_spent
+    sta ps_active,x
+    lda #3
+    sta ps_timer,x
+    jmp @next_shot
+:
+    ; Lance and dagger pass through the ground ($9B3A); only tombstones and enemies stop them.
+    jsr ap_shot_hits_tombstone
+    ldx ap_loop_idx
+    bcs @revg_reclaim
+    jsr revg_enemy_shot_vec
+    ldx ap_loop_idx
+    bcs @revg_reclaim
+    jmp @next_shot
+@revg_reclaim:
+    jmp @reclaim_shot
+@revg_not_lance:
+    lda ps_active,x
+.endif
     cmp #2
     bne @shot_flying
+.ifdef REVG_STAGE1
+    jsr revg_enemy_shot_vec
+.else
     jsr ap_shot_check_enemies
+.endif
     ldx ap_loop_idx
     dec ps_timer,x
     bne :+
@@ -1648,6 +3083,11 @@ ap_update_shots:
 @shot_vert:
     lda ps_kind,x
     cmp #ap_weapon_torch
+.ifdef REVG_STAGE1
+    beq :+
+    cmp #ap_weapon_axe
+:
+.endif
     bne @shot_bounds
     lda ps_vy,x
     bmi @torch_vy_neg
@@ -1675,11 +3115,7 @@ ap_update_shots:
     sta ps_vy,x
 
 @shot_bounds:
-    lda ps_x_hi,x
-    cmp #3
-    bcc :+
-    jmp @reclaim_shot
-:
+    ; Keep shots inside the camera's 256 px; this also drops shots left of X 0.
     sec
     lda ps_x_lo,x
     sbc camera_low
@@ -1736,7 +3172,11 @@ ap_update_shots:
     jsr ap_shot_hits_tombstone
     ldx ap_loop_idx
     bcs @reclaim_shot
+.ifdef REVG_STAGE1
+    jsr revg_enemy_shot_vec
+.else
     jsr ap_shot_check_enemies
+.endif
     ldx ap_loop_idx
     bcs @reclaim_shot
     dec ps_timer,x
@@ -1762,7 +3202,7 @@ ap_try_spawn_shot:
     bne :+
     rts
 :
-    lda pressed
+    lda ap_pressed
     and #$40
     bne :+
     rts
@@ -1841,8 +3281,352 @@ ap_try_spawn_shot:
 @spawn_done:
     rts
 
+.ifdef REVG_STAGE1
+; --- Arcade shot ($8F71 pose, $9DB7 throw, $9B3A lance flight) ---
+ap_shot_thrown = 4              ; ps_active: thrown in this update, not moved yet
+ap_shot_spent = 3               ; ps_active: out of range, waiting ps_timer updates
+ap_lance_speed = $0430          ; $9C73: 4 3/16 px per update
+ap_lance_range = 192            ; $9C51
+ap_dagger_speed = $05a0         ; $9C7F: 5 5/8 px per update
+ap_dagger_range = 197           ; $9C55
+
+; $8F71, called by the player update on the ground, crouching and in the air. A press of
+; the shot button throws when the pose timer is 5 or less; the pose then lasts 15 updates,
+; and walking waits for it to end ($9265). A press with every slot in use still restarts
+; the pose, as the arcade clears $0505 either way.
+ap_shot_pose:
+    lda ap_shoot_lock
+    cmp #6
+    bcs @pose
+    lda ap_pressed
+    and #$40                    ; B, the arcade shot button ($10)
+    beq @pose
+    jsr ap_throw_shot
+    lda #0
+    sta ap_shot_phase
+@pose:
+    lda ap_shoot_lock
+    beq @done
+    lda ap_shot_phase
+    bne @count
+    lda #ap_shoot_lock_frames   ; $8F9C
+    sta ap_shoot_lock
+    inc ap_shot_phase
+@count:
+    dec ap_shoot_lock           ; $8FC2
+    bne @done
+    lda #0
+    sta ap_shot_phase
+@done:
+    rts
+
+; $9DB7: the first free slot of the weapon's count ($9E0F), 15 px ahead of the player's X
+; when facing right and at it when facing left, 9 px above the player's Y standing and
+; 3 px below it crouching ($9DF7).
+ap_throw_shot:
+    ldx ap_weapon
+    lda ap_revg_max_shots,x
+    sta ap_tmp0
+    ldx #0
+@find:
+    lda ps_active,x
+    beq @found
+    inx
+    cpx ap_tmp0
+    bne @find
+    rts
+@found:
+    lda #ap_shot_thrown
+    sta ps_active,x
+    ldy ap_weapon
+    tya
+    sta ps_kind,x
+    lda player_left
+    bne @left
+    lda player_x
+    clc
+    adc #15
+    sta ps_x_lo,x
+    lda player_x+1
+    adc #0
+    sta ps_x_hi,x
+    lda ap_weapon_vx_pos,y
+    jmp @set_vx
+@left:
+    lda player_x
+    sta ps_x_lo,x
+    lda player_x+1
+    sta ps_x_hi,x
+    lda ap_weapon_vx_neg,y
+@set_vx:
+    sta ps_vx,x
+    lda ap_weapon_vy_init,y
+    sta ps_vy,x
+    lda ap_weapon_life,y
+    sta ps_timer,x
+    lda ps_x_lo,x
+    sta ps_start_lo,x
+    lda ps_x_hi,x
+    sta ps_start_hi,x
+    lda player_feet
+    ldy ap_crouch
+    bne @crouch
+    sec
+    sbc #9
+    sta ps_y,x
+    lda ap_player_y_hi
+    sbc #0
+    jmp @set_y_hi
+@crouch:
+    clc
+    adc #3
+    sta ps_y,x
+    lda ap_player_y_hi
+    adc #0
+@set_y_hi:
+    sta ps_y_hi,x
+    lda #1
+    sta shot_sound_pending
+    lda #ap_shoot_lock_frames
+    sta ap_shoot_lock
+    rts
+
+; $9B3A: move lance ($0430, 192 px) or dagger ($05A0, 197 px), keeping the slot fraction.
+; C set once it reaches its arcade range (X - start + range >= 2*range, unsigned).
+ap_step_lance:
+    ldy #0
+    lda ps_kind,x
+    cmp #ap_weapon_dagger
+    bne :+
+    iny
+:
+    lda ps_vx,x
+    bmi @left
+    lda ps_x_frac,x
+    clc
+    adc @spd_lo,y
+    sta ps_x_frac,x
+    lda ps_x_lo,x
+    adc @spd_hi,y
+    sta ps_x_lo,x
+    bcc @range
+    inc ps_x_hi,x
+    jmp @range
+@left:
+    lda ps_x_frac,x
+    sec
+    sbc @spd_lo,y
+    sta ps_x_frac,x
+    lda ps_x_lo,x
+    sbc @spd_hi,y
+    sta ps_x_lo,x
+    bcs @range
+    dec ps_x_hi,x
+@range:
+    lda ps_x_lo,x
+    sec
+    sbc ps_start_lo,x
+    sta ap_tmp0
+    lda ps_x_hi,x
+    sbc ps_start_hi,x
+    sta ap_tmp1
+    lda ap_tmp0
+    clc
+    adc @rng_lo,y
+    sta ap_tmp0
+    lda ap_tmp1
+    adc #0
+    cmp @rng2_hi,y
+    bne :+
+    lda ap_tmp0
+    cmp @rng2_lo,y
+:
+    rts
+@spd_lo:  .byte <ap_lance_speed, <ap_dagger_speed
+@spd_hi:  .byte >ap_lance_speed, >ap_dagger_speed
+@rng_lo:  .byte ap_lance_range, ap_dagger_range
+@rng2_lo: .byte <(2 * ap_lance_range), <(2 * ap_dagger_range)
+@rng2_hi: .byte >(2 * ap_lance_range), >(2 * ap_dagger_range)
+
+ap_revg_max_shots: .byte 3, 3, 2, 3, 2 ; lance, dagger, torch, cross, axe ($9E0F)
+
+; Arcade $92BF/$92C9 then $9E14: A = +1 or -1. Probes X + A at 1 px above the feet.
+ap_tomb_probe_ahead:
+    tax
+    clc
+    adc player_x
+    sta ap_probe_x
+    txa
+    and #$80
+    beq :+
+    lda #$ff
+:
+    adc player_x+1
+    sta ap_probe_x+1
+    ldx player_feet
+    dex
+    stx ap_probe_y
+    jmp ap_tomb_box
+
+; Arcade $94D7 then $9E14, after the floor tiles found nothing: the player stands on a
+; tombstone when X is in its box 1 px below the feet and the player is not below its
+; centre. Returns C set with ap_tile_row_top at the (possibly lifted) feet.
+ap_tomb_support:
+    lda #1
+    sta ap_tomb_above
+    lda player_x
+    sta ap_probe_x
+    lda player_x+1
+    sta ap_probe_x+1
+    ldx player_feet
+    inx
+    stx ap_probe_y
+    jsr ap_tomb_box
+    bcc @off
+    lda player_feet
+    sta ap_tile_row_top
+    lda ap_player_y_hi
+    sta ap_tile_row_top_hi
+@off:
+    rts
+
+; Arcade $9E14 for the tombstones (support type 1, box $9EB8: 12, 24, 19, 38). C set when
+; the probe (ap_probe_x, feet ap_probe_y) is within 12 px of a tombstone's centre X and
+; 19 px of its centre height (the feet of its floor). With ap_tomb_above set, the player
+; must not be below the centre. A player more than 3 px from the centre height is put
+; on top, 19 px above it. A miss clears ap_tomb_above ($9EAD).
+ap_tomb_box:
+    lda campaign_stage
+    cmp #1
+    bne @miss
+    lda ap_player_y_hi
+    bne @miss                   ; section 0 is one row of pages
+    lda ap_probe_x
+    clc
+    adc #12
+    sta ap_tmp0
+    lda ap_probe_x+1
+    adc #0
+    sta ap_tmp1
+    ldx #revg_tomb_count - 1
+@loop:
+    lda ap_tmp0
+    sec
+    sbc revg_tomb_x_lo,x
+    tay
+    lda ap_tmp1
+    sbc revg_tomb_x_hi,x
+    bne @next
+    cpy #25
+    bcs @next
+    ; Height above the centre = centre feet - probe feet.
+    lda revg_tomb_feet,x
+    sec
+    sbc ap_probe_y
+    clc
+    adc #19
+    cmp #39
+    bcs @next
+    lda ap_tomb_above
+    beq @inside
+    lda revg_tomb_feet,x
+    cmp player_feet
+    bcc @next
+@inside:
+    lda revg_tomb_feet,x
+    sec
+    sbc player_feet
+    clc
+    adc #3
+    cmp #6
+    bcc @hit
+    lda revg_tomb_feet,x
+    sec
+    sbc #19
+    sta player_feet
+@hit:
+    sec
+    rts
+@next:
+    dex
+    bpl @loop
+@miss:
+    lda #0
+    sta ap_tomb_above
+    clc
+    rts
+.endif
+
 ; Carry set if shot slot ap_loop_idx hits any tombstone platform.
 ap_shot_hits_tombstone:
+.ifdef REVG_STAGE1
+    lda campaign_stage
+    cmp #1
+    bne @revg_miss
+    ; The section 0 tombstones (revg_tomb_*), arcade $F5FE: the shot point within 14 px of
+    ; the centre X and from 8 px below to 4 px above the stone's Y (the floor; the box at
+    ; $F67E + 8). The standing shot is 9 px above the feet and passes over; the crouching
+    ; one, 3 px below them, hits.
+    ldx ap_loop_idx
+    lda ps_y_hi,x
+    bne @revg_miss
+    lda ps_x_lo,x
+    clc
+    adc #14
+    sta ap_tmp0
+    lda ps_x_hi,x
+    adc #0
+    sta ap_tmp1
+    ldy #revg_tomb_count - 1
+@revg_loop:
+    lda ap_tmp0
+    sec
+    sbc revg_tomb_x_lo,y
+    sta ap_tmp2
+    lda ap_tmp1
+    sbc revg_tomb_x_hi,y
+    bne @revg_next
+    lda ap_tmp2
+    cmp #29
+    bcs @revg_next
+    lda ps_y,x
+    sec
+    sbc revg_tomb_feet,y
+    clc
+    adc #4
+    cmp #13
+    bcs @revg_next
+    ; Arcade $F656: decrement tombstone hit counter; on 15th hit request Magician ($07).
+    lda ap_tomb_hits,y
+    beq @tomb_hit_se
+    sec
+    sbc #1
+    sta ap_tomb_hits,y
+    bne @tomb_hit_se
+    lda revg_tomb_x_lo,y
+    sta ap_mag_x
+    lda revg_tomb_x_hi,y
+    sta ap_mag_x+1
+    lda #254
+    sec
+    sbc revg_tomb_feet,y
+    clc
+    adc #16
+    sta ap_mag_y
+    lda #1
+    sta ap_mag_req
+@tomb_hit_se:
+    lda #snd_se_hit
+    jsr call_bank8_play_se
+    sec
+    rts
+@revg_next:
+    dey
+    bpl @revg_loop
+@revg_miss:
+    clc
+    rts
+.else
     ldy #0
 @tomb_loop:
     lda plat_type,y
@@ -1885,140 +3669,7 @@ ap_shot_hits_tombstone:
     bne @tomb_loop
     clc
     rts
-
-; Helper: test if shot slot X hits 16x16 enemy centered at (ap_probe_x, ap_probe_y_hi:ap_probe_y).
-; Carry set on hit. Preserves Y.
-ap_shot_hits_probe:
-    sec
-    lda ps_x_lo,x
-    sbc ap_probe_x
-    sta ap_tmp0
-    lda ps_x_hi,x
-    sbc ap_probe_x+1
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #8
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bne @shp_miss
-    lda ap_tmp0
-    cmp #17
-    bcs @shp_miss
-    ; Check probe_y - 16 <= ps_y < probe_y => 0 < probe_y - ps_y <= 16
-    sec
-    lda ap_probe_y
-    sbc ps_y,x
-    sta ap_tmp0
-    lda ap_probe_y_hi
-    sbc ps_y_hi,x
-    bne @shp_miss
-    lda ap_tmp0
-    beq @shp_miss
-    cmp #player_height + 1
-    bcs @shp_miss
-    sec
-    rts
-@shp_miss:
-    clc
-    rts
-
-; Carry set if shot slot ap_loop_idx hit an enemy or boss.
-ap_shot_check_enemies:
-    ldx ap_loop_idx
-    lda ap_enemy_active
-    beq @check_pot_enemy
-    lda sd_enemy1_x
-    sta ap_probe_x
-    lda sd_enemy1_x+1
-    sta ap_probe_x+1
-    lda sd_enemy1_y
-    sta ap_probe_y
-    lda sd_enemy1_y+1
-    sta ap_probe_y_hi
-    jsr ap_shot_hits_probe
-    bcc @check_pot_enemy
-    lda #0
-    sta ap_enemy_active
-    lda #ap_score_enemy
-    jsr ap_add_score
-    sec
-    rts
-
-@check_pot_enemy:
-    lda ap_pot_enemy_active
-    beq @no_enemy_hit
-    lda sd_pot_x
-    sta ap_probe_x
-    lda sd_pot_x+1
-    sta ap_probe_x+1
-    lda sd_pot_y
-    sta ap_probe_y
-    lda sd_pot_y+1
-    sta ap_probe_y_hi
-    jsr ap_shot_hits_probe
-    bcc @no_enemy_hit
-    lda #0
-    sta ap_pot_enemy_active
-    lda sd_pot_drop
-    sta item_type+2
-    lda sd_pot_x
-    sta item_x_lo+2
-    lda sd_pot_x+1
-    sta item_x_hi+2
-    lda sd_pot_y
-    sta item_y+2
-    lda sd_pot_y+1
-    sta item_y_hi+2
-    lda #ap_score_enemy
-    jsr ap_add_score
-    sec
-    rts
-
-@no_enemy_hit:
-    ldy #0
-@pool_shot_loop:
-    lda en_type,y
-    beq @next_pool_shot
-    lda en_x_lo,y
-    sta ap_probe_x
-    lda en_x_hi,y
-    sta ap_probe_x+1
-    lda en_y,y
-    sta ap_probe_y
-    lda en_y_hi,y
-    sta ap_probe_y_hi
-    ldx ap_loop_idx
-    jsr ap_shot_hits_probe
-    bcc @next_pool_shot
-    lda en_hp,y
-    sec
-    sbc #1
-    sta en_hp,y
-    bne @pool_hit_survived
-    lda en_type,y
-    cmp #en_zombie
-    bne @turret_killed
-    dec sched_zombies_live
-    lda #ap_score_zombie
-    jmp @pool_kill_score
-@turret_killed:
-    lda #ap_score_enemy
-@pool_kill_score:
-    pha
-    lda #en_none
-    sta en_type,y
-    pla
-    jsr ap_add_score
-@pool_hit_survived:
-    sec
-    rts
-@next_pool_shot:
-    iny
-    cpy #ap_max_enemies
-    bne @pool_shot_loop
-    jmp ap_shot_check_boss
+.endif
 
 ; --- Item / weapon drop pickup (16-bit X and Y safe) ---
 ap_check_items:
@@ -2138,108 +3789,97 @@ ap_check_items:
 :
     rts
 
-; --- Enemy contact (fixed enemies, enemy pool, and boss) ---
-ap_check_enemies_contact:
-    lda ap_invuln
-    beq :+
-    rts
-:
-    lda ap_enemy_active
-    beq @check_pot_contact
-    lda sd_enemy1_x
-    sta ap_probe_x
-    lda sd_enemy1_x+1
-    sta ap_probe_x+1
-    lda sd_enemy1_y
-    sta ap_probe_y
-    lda sd_enemy1_y+1
-    sta ap_probe_y_hi
-    jsr ap_test_contact_at_probe
-    bcc :+
-    jmp ap_apply_player_damage
-:
-@check_pot_contact:
-    lda ap_pot_enemy_active
-    beq @check_pool_contact
-    lda sd_pot_x
-    sta ap_probe_x
-    lda sd_pot_x+1
-    sta ap_probe_x+1
-    lda sd_pot_y
-    sta ap_probe_y
-    lda sd_pot_y+1
-    sta ap_probe_y_hi
-    jsr ap_test_contact_at_probe
-    bcc :+
-    jmp ap_apply_player_damage
-:
-@check_pool_contact:
-    ldy #0
-@pool_contact_loop:
-    lda en_type,y
-    beq @next_pool_contact
-    sty ap_loop_idx
-    lda en_x_lo,y
-    sta ap_probe_x
-    lda en_x_hi,y
-    sta ap_probe_x+1
-    lda en_y,y
-    sta ap_probe_y
-    lda en_y_hi,y
-    sta ap_probe_y_hi
-    jsr ap_test_contact_at_probe
-    ldy ap_loop_idx
-    bcs ap_apply_player_damage
-@next_pool_contact:
-    iny
-    cpy #ap_max_enemies
-    bne @pool_contact_loop
-
-    ; Check contact with active boss (16x32 hitbox)
-    lda ap_boss_state
-    cmp #boss_active
-    beq :+
-    rts
-:
-    sec
-    lda player_x
-    sbc ap_boss_x_lo
-    sta ap_tmp0
-    lda player_x+1
-    sbc ap_boss_x_hi
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #14
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bne @contact_none
-    lda ap_tmp0
-    cmp #29
-    bcs @contact_none
-    ; 16-bit Y: boss_y - 31 <= player_y < boss_y + 16 => (player_y - boss_y + 31) < 47
-    sec
-    lda player_feet
-    sbc ap_boss_y
-    sta ap_tmp0
-    lda ap_player_y_hi
-    sbc ap_boss_y_hi
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #31
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bne @contact_none
-    lda ap_tmp0
-    cmp #47
-    bcc ap_apply_player_damage
-@contact_none:
-    rts
-
 ap_apply_player_damage:
+    lda opt_invincible
+    beq :+
+    rts
+:
+.ifdef REVG_STAGE1
+    ; $F0A1 keeps $AE = attacker X - player X: Arthur flies away from that side.
+    lda ap_probe_x
+    sec
+    sbc player_x
+    lda ap_probe_x+1
+    sbc player_x+1
+    ldx #2
+    bpl ap_hit_toward
+    dex
+; X = the direction to fly, 1 right or 2 left. The hit starts state 3 ($0503) for the
+; next update: with the armor on it is the knockback, without it the death ($995F reads
+; $AC). No hit lands during state 3 ($0500 is 2) or the miss.
+ap_hit_toward:
+    lda #0                      ; Arcade: taking damage as a frog cancels frog form
+    sta ap_frog_timer
+    sta ap_frog_timer+1
+    lda ap_state
+    cmp #ap_state_knockback
+    bcs @hit_ignored
+    stx ap_kb_dir
+    lda #ap_state_knockback
+    sta ap_state
+    lda #$ff
+    sta ap_riding_plat
+    lda #0
+    sta ap_crouch
+    sta ap_ladder_anim
+    sta ap_shot_phase
+    sta ap_kb_dying
+    tax
+    lda ap_armor
+    cmp #ap_armor_full
+    beq :+
+    inc ap_kb_dying
+    inx                         ; the death starts with the direction ($9A12)
+:
+    stx ap_kb_step
+    ; The FC draws Arthur without the armor from the hit; the arcade $AC turns 1 on landing.
+    lda #ap_armor_naked
+    sta ap_armor
+    lda ap_kb_dying
+    beq :+
+    jmp ap_miss_song            ; $9A12
+:
+    lda #snd_se_damage
+    jmp call_bank8_play_se
+@hit_ignored:
+    rts
+
+; $EC81, the time-out: $AC = 1, $0500 = 2 and state 3 at sub-step 3 of the death, so
+; Arthur lies down where he is, even in the air or during the knockback, and the miss
+; follows 60 updates later.
+ap_time_up:
+    lda ap_state
+    cmp #ap_state_dead
+    beq @time_up_done
+    lda #ap_state_knockback
+    sta ap_state
+    lda #$ff
+    sta ap_riding_plat
+    lda #0
+    sta ap_shot_phase
+    lda #1
+    sta ap_kb_dying
+    lda #3
+    sta ap_kb_step
+    lda #ap_armor_naked
+    sta ap_armor
+    jmp ap_miss_song            ; $EC81
+@time_up_done:
+    rts
+
+; $9A12, $EC81, $F6E0: the miss song $31, or the game over song $2F for the last life
+; ($9A17), plus the APU death SFX so the hit/fall is clearly audible immediately.
+ap_miss_song:
+    lda campaign_lives
+    cmp #2
+    lda #snd_song_miss
+    bcs :+
+    lda #snd_song_gameover
+:
+    jsr call_bank8_play_song
+    lda #snd_se_death
+    jmp call_bank8_play_se
+.endif
     lda #snd_se_damage
     jsr call_bank8_play_se
     lda ap_armor
@@ -2272,6 +3912,55 @@ ap_apply_player_damage:
     rts
 
 ap_test_contact_at_probe:
+.ifdef REVG_STAGE1
+    ; $F057 with the zombie's box ($F0CA + 8 x 11; crouching $F162): hit when
+    ; enemy X - player X + 9 <= 18 and enemy height - player height + 19 <= 38
+    ; (crouching 32), both unsigned. The heights are up-positive, so the height difference
+    ; is player_feet - probe_y. The other kinds get their boxes with their arcade AI.
+    sec
+    lda ap_probe_x
+    sbc player_x
+    tay
+    lda ap_probe_x+1
+    sbc player_x+1
+    tax
+    tya
+    clc
+    adc #ap_zombie_box_x
+    tay
+    txa
+    adc #0
+    bne @revg_miss
+    cpy #ap_zombie_box_x * 2 + 1
+    bcs @revg_miss
+    sec
+    lda player_feet
+    sbc ap_probe_y
+    tay
+    lda ap_player_y_hi
+    sbc ap_probe_y_hi
+    tax
+    tya
+    clc
+    adc #ap_zombie_box_below
+    tay
+    txa
+    adc #0
+    bne @revg_miss
+    lda #ap_zombie_box_below * 2 + 1
+    ldx ap_crouch
+    beq :+
+    lda #ap_zombie_box_below + ap_zombie_box_crouch_above + 1
+:
+    sta ap_tmp0
+    cpy ap_tmp0             ; C set (miss) when the offset is past the box.
+    bcs @revg_miss
+    sec
+    rts
+@revg_miss:
+    clc
+    rts
+.else
     sec
     lda player_x
     sbc ap_probe_x
@@ -2319,594 +4008,19 @@ ap_test_contact_at_probe:
 @miss:
     clc
     rts
+.endif
 
-; --- 16-bit sprite Y helper ---
-; Input: A = world_y_lo, X = world_y_hi, Y = positive pixel offset to subtract.
-; Sets draw_y to screen Y, or $f8 if offscreen.
-ap_set_sprite_y_off:
-    sty ap_tmp3
-    sec
-    sbc ap_tmp3
-    bcs :+
-    dex
-:
-    sec
-    sbc ap_cam_y_lo
-    sta draw_y
-    txa
-    sbc ap_cam_y_hi
-    bne @off_y
-    lda draw_y
-    cmp #240
-    bcs @off_y
-    rts
-@off_y:
-    lda #$f8
-    sta draw_y
-    rts
-
-; --- OAM sprite rendering for arcade mode ---
-; Helper: draw 16x16 pair (draw_tile, draw_tile+2) with optional horizontal flip
-; when A != 0 (sets OAM bit 6 and swaps left/right tiles around world center).
-ap_draw_pair_dir:
-    beq @dpd_normal
-    lda draw_palette
-    ora #$40
-    sta draw_palette
-    inc draw_tile
-    inc draw_tile
-    lda ap_tmp0
-    ldx ap_tmp1
-    jsr set_sprite_x
-    sec
-    lda draw_x
-    sbc #8
-    sta draw_x
-    bcs :+
-    dec draw_x+1
-:
-    jsr emit_sprite
-    clc
-    lda draw_x
-    adc #8
-    sta draw_x
-    bcc :+
-    inc draw_x+1
-:
-    dec draw_tile
-    dec draw_tile
-    jmp emit_sprite
-@dpd_normal:
-    lda ap_tmp0
-    ldx ap_tmp1
-    jmp draw_pair
-
-; A = logical group. Set draw_slot to the rotated pair, preserving Y.
-ap_set_oam_group:
-    clc
-    adc ap_oam_phase
-    cmp #ap_oam_groups
-    bcc :+
-    sbc #ap_oam_groups
-:
-    asl a
-    asl a
-    asl a
-    adc #ap_oam_first * 4  ; ASL clears carry for all valid group indices
-    sta draw_slot
-    rts
-
-; A is zero for idle, or 1/9 for the first/second walking pose.
-ap_draw_player:
-    sta ap_tmp1
-    lda #0
-    sta draw_slot
-    ; Select palette: 0=armored silver, 1=naked flesh/red, 2=dead flash
-    lda #2
-    ldx ap_armor
-    cpx #ap_armor_full
-    bne :+
-    lda #0
-    beq @set_player_pal
-:
-    cpx #ap_armor_naked
-    bne @set_player_pal
-    lda #1
-@set_player_pal:
-    sta draw_palette
-
-    ; Choose pose tiles (ap_tmp2 = top tile or 0 if crouch, ap_tmp3 = bottom tile).
-    lda ap_armor
-    cmp #ap_armor_naked
-    beq @pose_naked
-    ; Armored Arthur poses
-    lda ap_crouch
-    beq @arm_not_crouch
-    lda #0
-    sta ap_tmp2
-    lda #$2d
-    sta ap_tmp3
-    jmp @emit_arthur
-@arm_not_crouch:
-    lda ap_state
-    cmp #ap_state_ladder
-    bne @arm_not_lad
-    lda #$31
-    sta ap_tmp2
-    lda #$35
-    sta ap_tmp3
-    jmp @emit_arthur
-@arm_not_lad:
-    cmp #ap_state_air
-    bne @arm_ground
-    lda #$25
-    sta ap_tmp2
-    lda #$29
-    sta ap_tmp3
-    jmp @emit_arthur
-@arm_ground:
-    lda ap_tmp1
-    beq @arm_stand
-    and #$08
-    bne @arm_walk2
-    lda #$15
-    sta ap_tmp2
-    lda #$19
-    sta ap_tmp3
-    jmp @emit_arthur
-@arm_walk2:
-    lda #$1d
-    sta ap_tmp2
-    lda #$21
-    sta ap_tmp3
-    jmp @emit_arthur
-@arm_stand:
-    lda #$11
-    sta ap_tmp2
-    lda #$01
-    sta ap_tmp3
-    jmp @emit_arthur
-
-@pose_naked:
-    lda ap_crouch
-    beq @nk_not_crouch
-    lda #0
-    sta ap_tmp2
-    lda #$51
-    sta ap_tmp3
-    bne @emit_arthur
-@nk_not_crouch:
-    lda ap_state
-    cmp #ap_state_air
-    bne @nk_ground
-    lda #$49
-    sta ap_tmp2
-    lda #$4d
-    sta ap_tmp3
-    bne @emit_arthur
-@nk_ground:
-    lda ap_tmp1
-    beq @nk_stand
-    and #$08
-    beq @nk_stand
-    lda #$41
-    sta ap_tmp2
-    lda #$45
-    sta ap_tmp3
-    bne @emit_arthur
-@nk_stand:
-    lda #$39
-    sta ap_tmp2
-    lda #$3d
-    sta ap_tmp3
-
-@emit_arthur:
-    ; Draw bottom 16x16 in OAM slots 0-1 (feet - 17)
-    lda ap_tmp3
-    sta draw_tile
-    lda player_x
-    sta ap_tmp0
-    lda player_x+1
-    sta ap_tmp1
-    ldy #player_height + 1
-    lda ap_crouch
-    beq :+
-    ldy #player_height - 3
-:
-    lda player_feet
-    ldx ap_player_y_hi
-    jsr ap_set_sprite_y_off
-    lda player_left
-    jsr ap_draw_pair_dir
-
-    ; Draw top 16x16 in OAM slots 2-3 (feet - 33) if standing/jumping/ladder
-    lda ap_tmp2
-    beq @player_done
-    lda #2 * 4
-    sta draw_slot
-    lda draw_palette
-    and #$3f                    ; restore unflipped palette before ap_draw_pair_dir
-    sta draw_palette
-    ldy #player_height + 17
-    lda player_feet
-    ldx ap_player_y_hi
-    jsr ap_set_sprite_y_off
-    lda ap_tmp2
-    sta draw_tile
-    lda player_left
-    jsr ap_draw_pair_dir
-
-@player_done:
-    rts
-
-ap_draw_sprites:
-    lda #$f8
-    ldx #0
-:
-    sta sprites,x
-    inx
-    inx
-    inx
-    inx
-    cpx #ap_oam_end * 4
-    bne :-
-
-    ; Advance by 7, coprime with 20 groups, to spread turns across frames.
-    lda ap_oam_phase
-    clc
-    adc #7
-    cmp #ap_oam_groups
-    bcc :+
-    sbc #ap_oam_groups
-:
-    sta ap_oam_phase
-
-    ; Slots 0-1 (bottom) and 2-3 (top): keep both halves ahead of other actors.
-    lda #0
-    sta draw_slot
-    lda ap_state
-    cmp #ap_state_dead
-    beq @draw_player_now
-    cmp #ap_state_knockback
-    beq @draw_player_now
-    lda ap_invuln
-    and #4
-    beq @draw_player_now
-    jmp @draw_enemies
-@draw_player_now:
-    lda pad
-    and #$03
-    beq :+
-    lda player_x
-    and #$08
-    ora #1
-:
-    jsr ap_draw_player
-@draw_enemies:
-    ; Fixed enemy 1 (Zombie)
-    lda ap_enemy_active
-    beq @draw_pot_enemy
-    lda #ap_oam_fixed_enemy
-    jsr ap_set_oam_group
-    lda #2                      ; Zombie blue/red/white palette
-    sta draw_palette
-    ldy #player_height + 1
-    lda sd_enemy1_y
-    ldx sd_enemy1_y+1
-    jsr ap_set_sprite_y_off
-    lda #$05
-    sta draw_tile
-    lda sd_enemy1_x
-    ldx sd_enemy1_x+1
-    jsr draw_pair
-    lda #ap_oam_fixed_enemy + 1
-    jsr ap_set_oam_group
-    ldy #player_height + 17
-    lda sd_enemy1_y
-    ldx sd_enemy1_y+1
-    jsr ap_set_sprite_y_off
-    lda #$55
-    sta draw_tile
-    lda sd_enemy1_x
-    ldx sd_enemy1_x+1
-    jsr draw_pair
-@draw_pot_enemy:
-    ; Pot-carrying Zombie
-    lda ap_pot_enemy_active
-    beq @draw_shots
-    lda #ap_oam_pot_enemy
-    jsr ap_set_oam_group
-    lda #3
-    sta draw_palette
-    ldy #player_height + 1
-    lda sd_pot_y
-    ldx sd_pot_y+1
-    jsr ap_set_sprite_y_off
-    lda #$59
-    sta draw_tile
-    lda sd_pot_x
-    ldx sd_pot_x+1
-    jsr draw_pair
-    lda #ap_oam_pot_enemy + 1
-    jsr ap_set_oam_group
-    ldy #player_height + 17
-    lda sd_pot_y
-    ldx sd_pot_y+1
-    jsr ap_set_sprite_y_off
-    lda #$5d
-    sta draw_tile
-    lda sd_pot_x
-    ldx sd_pot_x+1
-    jsr draw_pair
-
-@draw_shots:
-    ; Slots 4-6: Player shot pool (slot 4 = $210 preserved for compatibility)
-    lda #4 * 4
-    sta draw_slot
-    ldy #0
-@draw_shot_loop:
-    lda ps_active,y
-    beq @skip_shot_draw
-    sty ap_loop_idx
-    ldx ps_active,y
-    cpx #2
-    bne @shot_not_flame
-    lda #1                      ; Flame: red/orange/yellow
-    sta draw_palette
-    lda #$65                    ; Arcade ground flame sprite
-    bne @shot_tile_ready
-@shot_not_flame:
-    ldx ps_kind,y
-    lda ap_shot_pal_tbl,x
-    ldx ps_vx,y
-    bpl :+
-    ora #$40                    ; Flip projectile horizontally when flying left
-:
-    sta draw_palette
-    ldx ps_kind,y
-    lda ap_shot_tile_tbl,x
-@shot_tile_ready:
-    sta draw_tile
-    lda ps_y,y
-    ldx ps_y_hi,y
-    ldy #2
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda ps_x_lo,y
-    ldx ps_x_hi,y
-    jsr set_sprite_x
-    jsr emit_sprite
-    ldy ap_loop_idx
-    jmp @next_shot_draw
-@skip_shot_draw:
-    lda draw_slot
-    clc
-    adc #4
-    sta draw_slot
-@next_shot_draw:
-    iny
-    cpy #ap_max_shots
-    bne @draw_shot_loop
-
-    ; Slots 7-8: High-priority enemy bolts (arcade glowing fireball)
-    lda #7 * 4
-    sta draw_slot
-    ldy #0
-@draw_ebolt_loop:
-    lda eb_active,y
-    beq @skip_ebolt_draw
-    sty ap_loop_idx
-    lda #1
-    sta draw_palette
-    lda #$0f
-    sta draw_tile
-    lda eb_y,y
-    ldx eb_y_hi,y
-    ldy #3
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda eb_x_lo,y
-    ldx eb_x_hi,y
-    jsr set_sprite_x
-    jsr emit_sprite
-    ldy ap_loop_idx
-    jmp @next_ebolt_draw
-@skip_ebolt_draw:
-    lda draw_slot
-    clc
-    adc #4
-    sta draw_slot
-@next_ebolt_draw:
-    iny
-    cpy #ap_max_ebolts
-    bne @draw_ebolt_loop
-
-    ; Generic enemy pool: zombies use two pairs, turrets use the lower pair.
-    ldy #0
-@draw_pool_en_loop:
-    lda en_type,y
-    bne :+
-    jmp @next_pool_en_draw
-:
-    sty ap_loop_idx
-    tya
-    asl a
-    adc #ap_oam_enemies
-    jsr ap_set_oam_group
-    lda en_type,y
-    cmp #en_turret
-    beq @draw_pool_turret
-    ; Zombie: palette 2 (blue/red/white), 2-frame walk animation, 16x32
-    lda #2
-    sta draw_palette
-    lda frames
-    and #$10
-    bne @zb_f2
-    lda #$05
-    sta ap_tmp3
-    lda #$55
-    sta ap_tmp2
-    bne @zb_draw
-@zb_f2:
-    lda #$59
-    sta ap_tmp3
-    lda #$5d
-    sta ap_tmp2
-@zb_draw:
-    lda ap_tmp3
-    sta draw_tile
-    lda en_y,y
-    ldx en_y_hi,y
-    ldy #player_height + 1
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda en_x_lo,y
-    ldx en_x_hi,y
-    jsr draw_pair
-    ; Top half follows the lower pair in the rotation.
-    tya
-    asl a
-    adc #ap_oam_enemies + 1
-    jsr ap_set_oam_group
-    lda en_y,y
-    ldx en_y_hi,y
-    ldy #player_height + 17
-    jsr ap_set_sprite_y_off
-    lda ap_tmp2
-    sta draw_tile
-    ldy ap_loop_idx
-    lda en_x_lo,y
-    ldx en_x_hi,y
-    jsr draw_pair
-    ldy ap_loop_idx
-    jmp @next_pool_en_draw
-@draw_pool_turret:
-    lda #3
-    ldx en_timer,y
-    cpx #ap_turret_windup
-    bcs :+
-    lda #1                      ; Flash red/orange during windup
-:
-    sta draw_palette
-    lda #$6d                    ; Arcade Green Monster plant sprite
-    sta draw_tile
-    lda en_y,y
-    ldx en_y_hi,y
-    ldy #player_height + 1
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda en_x_lo,y
-    ldx en_x_hi,y
-    jsr draw_pair
-    ldy ap_loop_idx
-@next_pool_en_draw:
-    iny
-    cpy #ap_max_enemies
-    beq :+
-    jmp @draw_pool_en_loop
-:
-    ; Slots 11-14: remain ahead of rotating groups during the boss battle.
-    lda ap_boss_state
-    cmp #boss_active
-    bne @draw_plats
-    jsr ap_draw_boss
-
-@draw_plats:
-    ; Dynamic platforms (Tombstone $69/$6b, Moving platforms $0b/$0d)
-    ldy #0
-@draw_plat_loop:
-    lda plat_type,y
-    beq @next_plat_draw
-    sty ap_loop_idx
-    tya
-    clc
-    adc #ap_oam_platforms
-    jsr ap_set_oam_group
-    lda plat_type,y
-    cmp #plat_tombstone
-    bne @plat_is_moving
-    lda #0                      ; Tombstone: stone gray/white
-    sta draw_palette
-    lda #$69                    ; Authentic arcade tombstone
-    bne @plat_tile_ready
-@plat_is_moving:
-    lda #3                      ; Moving platform: wood/stone
-    sta draw_palette
-    lda #$0b
-@plat_tile_ready:
-    sta draw_tile
-    lda plat_y,y
-    ldx plat_y_hi,y
-    ldy #1
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda plat_x_lo,y
-    ldx plat_x_hi,y
-    jsr draw_pair
-    ldy ap_loop_idx
-@next_plat_draw:
-    iny
-    cpy #ap_max_plats
-    beq :+
-    jmp @draw_plat_loop
-:
-
-    ; Items use the first sprite of each pair.
-    ldy #0
-@draw_item_loop:
-    lda item_type,y
-    beq @next_item_draw
-    sty ap_loop_idx
-    tya
-    clc
-    adc #ap_oam_items
-    jsr ap_set_oam_group
-    ldx item_type,y
-    lda ap_item_pal_tbl,x
-    sta draw_palette
-    lda ap_item_tile_tbl,x
-    sta draw_tile
-    lda item_y,y
-    ldx item_y_hi,y
-    ldy #15
-    jsr ap_set_sprite_y_off
-    ldy ap_loop_idx
-    lda item_x_lo,y
-    ldx item_x_hi,y
-    jsr set_sprite_x
-    jsr emit_sprite
-    ldy ap_loop_idx
-@next_item_draw:
-    iny
-    cpy #ap_max_items
-    bne @draw_item_loop
-    rts
-
-ap_weapon_max_shots: .byte 2, 3, 2, 2
-ap_weapon_vx_pos:    .byte 3, 4, 2, 3
-ap_weapon_vx_neg:    .byte $fd, $fc, $fe, $fd
-ap_weapon_vy_init:   .byte 0, 0, $fc, 0
-ap_weapon_life:      .byte 48, 48, 56, 40
-
-ap_rank_zombie_cap:  .byte 2, 2, 3, 3
-ap_rank_spawn_wait:  .byte 48, 36, 28, 20
+; Lance, dagger, torch, cross (shield), axe. The axe (game build) is thrown up like the
+; torch, higher, and passes through enemies; the cross flies a short way.
+ap_weapon_max_shots: .byte 2, 3, 2, 2, 2
+ap_weapon_vx_pos:    .byte 3, 5, 4, 4, 4
+ap_weapon_vx_neg:    .byte $fd, $fb, $fc, $fc, $fc
+ap_weapon_vy_init:   .byte 0, 0, $fc, 0, $fb
+ap_weapon_life:      .byte 48, 38, 40, 26, 44
 
 ap_kb_delta:
     .byte $fe, $fe, $ff, $ff, $ff, $00, $00, $00
     .byte $01, $01, $01, $02, $02, $02, $03, $03
-
-; --- Difficulty rank progression ---
-ap_update_rank:
-    dec ap_rank_timer
-    bne @rank_done
-    lda #ap_rank_step_frames
-    sta ap_rank_timer
-    lda ap_rank
-    cmp #3
-    bcs @rank_done
-    inc ap_rank
-@rank_done:
-    rts
 
 ; Return active scheduler page axis in A (camera_high for horizontal, pan_y_page for vertical).
 ap_current_sched_page:
@@ -2918,718 +4032,3 @@ ap_current_sched_page:
 @use_vert_page:
     lda pan_y_page
     rts
-
-; --- Data-driven scroll-linked enemy scheduler & fixed turret spawner ---
-ap_update_scheduler:
-    lda ap_boss_state
-    beq @sched_run
-    rts
-@sched_run:
-    ; Both formats share the record layout. Their index ranges do not overlap.
-    ldy #sd_sched_page - sd_base
-    lda sd_flags
-    and #sd_flag_sched_table
-    beq @legacy_record
-    jsr ap_current_sched_page
-    tax
-    cpx #sd_sched_pages
-    bcs @no_record
-    ldy ap_sched_record_offsets,x
-    lda (ap_sched_ptr),y
-    cmp #$ff
-    beq @no_record
-    txa
-    jmp @select_record
-@no_record:
-    stx sched_page
-    lda #0
-    sta sched_group
-    rts
-@legacy_record:
-    lda sd_sched_page
-    cmp #$ff
-    bne :+
-    rts
-:
-    jsr ap_current_sched_page
-@select_record:
-    cmp sched_page
-    beq @check_group_spawns
-    sta sched_page
-    cmp (ap_sched_ptr),y
-    beq @enter_sched_page
-    lda #0
-    sta sched_group
-    beq @check_group_spawns
-@enter_sched_page:
-    lda #1
-    sta sched_group
-    lda sched_wait
-    bne @check_group_spawns
-    ldx ap_rank
-    lda ap_rank_spawn_wait,x
-    sta sched_wait
-
-@check_group_spawns:
-    lda sched_page
-    cmp (ap_sched_ptr),y
-    bne @check_zombie_sched
-    sty ap_tmp0                    ; Record start; enemy allocation preserves Y.
-    iny
-    lda (ap_sched_ptr),y
-    iny
-    ora (ap_sched_ptr),y
-    bne @check_turret_owner
-    ldy ap_tmp0
-    jmp @check_zombie_sched
-@check_turret_owner:
-    ldy ap_tmp0
-    cpy #sd_sched_page - sd_base
-    beq @check_legacy_turret
-    ldx sched_page
-    lda sched_turrets,x
-    jmp @check_turret_flag
-@check_legacy_turret:
-    lda ap_turret_spawned
-@check_turret_flag:
-    bne @check_zombie_sched
-    jsr ap_alloc_enemy_slot
-    bcc @check_zombie_sched
-    lda #en_turret
-    sta en_type,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_x_lo,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_x_hi,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_y,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_y_hi,x
-    ldy ap_tmp0
-    lda #ap_turret_cooldown
-    sta en_timer,x
-    lda #2
-    sta en_hp,x
-    cpy #sd_sched_page - sd_base
-    beq @mark_legacy_turret
-    lda sched_page
-    sta en_sched_page,x
-    tax
-    lda #1
-    sta sched_turrets,x
-    jmp @check_zombie_sched
-@mark_legacy_turret:
-    lda #$ff
-    sta en_sched_page,x
-    lda #1
-    sta ap_turret_spawned
-
-@check_zombie_sched:
-    lda sched_group
-    beq @sched_done
-    ldx ap_rank
-    lda sched_zombies_live
-    cmp ap_rank_zombie_cap,x
-    bcs @sched_done
-    lda sched_wait
-    beq @spawn_zombie_now
-    dec sched_wait
-    bne @sched_done
-@spawn_zombie_now:
-    jsr ap_alloc_enemy_slot
-    bcc @sched_done
-    lda #en_zombie
-    sta en_type,x
-    tya
-    clc
-    adc #5
-    tay
-    lda (ap_sched_ptr),y
-    sta en_x_lo,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_x_hi,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_y,x
-    iny
-    lda (ap_sched_ptr),y
-    sta en_y_hi,x
-    lda #0
-    sta en_timer,x
-    lda #1
-    sta en_hp,x
-    inc sched_zombies_live
-    ldy ap_rank
-    lda ap_rank_spawn_wait,y
-    sta sched_wait
-@sched_done:
-    rts
-
-ap_sched_record_offsets:
-    .repeat sd_sched_pages, page
-        .byte page * sd_sched_stride
-    .endrepeat
-
-ap_alloc_enemy_slot:
-    ldx #0
-@alloc_loop:
-    lda en_type,x
-    beq @alloc_found
-    inx
-    cpx #ap_max_enemies
-    bne @alloc_loop
-    clc
-    rts
-@alloc_found:
-    sec
-    rts
-
-; --- Generic enemy pool update + offscreen reclamation ---
-ap_update_enemies:
-    ldx #0
-@en_loop:
-    stx ap_loop_idx
-    lda en_type,x
-    bne :+
-    jmp @en_next
-:
-    sec
-    lda en_x_lo,x
-    sbc camera_low
-    sta ap_tmp0
-    lda en_x_hi,x
-    sbc camera_high
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #32
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bmi @reclaim_enemy
-    cmp #2
-    bcs @reclaim_enemy
-    cmp #1
-    bne @check_en_y_bounds
-    lda ap_tmp0
-    cmp #64
-    bcs @reclaim_enemy
-
-@check_en_y_bounds:
-    ; Also reclaim enemies scrolled offscreen vertically (-48 .. +287 relative to ap_cam_y).
-    sec
-    lda en_y,x
-    sbc ap_cam_y_lo
-    sta ap_tmp0
-    lda en_y_hi,x
-    sbc ap_cam_y_hi
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #48
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bmi @reclaim_enemy
-    cmp #2
-    bcs @reclaim_enemy
-    cmp #1
-    bne @en_onscreen
-    lda ap_tmp0
-    cmp #80
-    bcs @reclaim_enemy
-
-@en_onscreen:
-    lda en_type,x
-    cmp #en_zombie
-    beq @update_zombie
-    cmp #en_turret
-    beq @update_turret
-    jmp @en_next
-
-@reclaim_enemy:
-    lda en_type,x
-    cmp #en_zombie
-    bne @check_reclaim_turret
-    dec sched_zombies_live
-    jmp @clear_en_slot
-@check_reclaim_turret:
-    cmp #en_turret
-    bne @clear_en_slot
-    ldy en_sched_page,x
-    bmi @reclaim_legacy_turret
-    lda #0
-    sta sched_turrets,y
-    beq @clear_en_slot
-@reclaim_legacy_turret:
-    lda #0
-    sta ap_turret_spawned
-@clear_en_slot:
-    lda #en_none
-    sta en_type,x
-    jmp @en_next
-
-@update_zombie:
-    inc en_timer,x
-    lda ap_rank
-    cmp #2
-    bcs @zombie_step_left
-    lda en_timer,x
-    and #1
-    bne @en_next
-@zombie_step_left:
-    lda en_x_lo,x
-    bne :+
-    dec en_x_hi,x
-:
-    dec en_x_lo,x
-    jmp @en_next
-
-@update_turret:
-    dec en_timer,x
-    bne @en_next
-    lda #ap_turret_cooldown
-    sta en_timer,x
-    jsr ap_try_spawn_ebolt
-    ldx ap_loop_idx
-
-@en_next:
-    inx
-    cpx #ap_max_enemies
-    beq :+
-    jmp @en_loop
-:
-    rts
-
-ap_try_spawn_ebolt:
-    ldy #0
-@eb_find:
-    lda eb_active,y
-    beq @eb_alloc
-    iny
-    cpy #ap_max_ebolts
-    bne @eb_find
-    rts
-@eb_alloc:
-    lda #1
-    sta eb_active,y
-    lda en_x_lo,x
-    sec
-    sbc #8
-    sta eb_x_lo,y
-    lda en_x_hi,x
-    sbc #0
-    sta eb_x_hi,y
-    lda en_y,x
-    sec
-    sbc #9
-    sta eb_y,y
-    lda en_y_hi,x
-    sbc #0
-    sta eb_y_hi,y
-    lda #$fe
-    sta eb_vx,y
-    lda #120
-    sta eb_timer,y
-    rts
-
-; --- Enemy bolt pool update, offscreen reclamation, player hit ---
-ap_update_ebolts:
-    ldx #0
-@eb_loop:
-    stx ap_loop_idx
-    lda eb_active,x
-    bne :+
-    jmp @eb_next
-:
-    lda eb_vx,x
-    bmi @eb_left
-    clc
-    adc eb_x_lo,x
-    sta eb_x_lo,x
-    bcc @eb_bounds
-    inc eb_x_hi,x
-    jmp @eb_bounds
-@eb_left:
-    clc
-    adc eb_x_lo,x
-    sta eb_x_lo,x
-    bcs @eb_bounds
-    dec eb_x_hi,x
-@eb_bounds:
-    sec
-    lda eb_x_lo,x
-    sbc camera_low
-    lda eb_x_hi,x
-    sbc camera_high
-    bne @eb_reclaim
-    dec eb_timer,x
-    beq @eb_reclaim
-    lda ap_invuln
-    bne @eb_next
-    sec
-    lda player_x
-    sbc eb_x_lo,x
-    sta ap_tmp0
-    lda player_x+1
-    sbc eb_x_hi,x
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #8
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bne @eb_next
-    lda ap_tmp0
-    cmp #17
-    bcs @eb_next
-    ; 16-bit Y: eb_y <= player_y < eb_y + (crouch ? 10 : 16)
-    sec
-    lda player_feet
-    sbc eb_y,x
-    sta ap_tmp0
-    lda ap_player_y_hi
-    sbc eb_y_hi,x
-    bne @eb_next
-    lda ap_tmp0
-    ldy ap_crouch
-    beq @eb_stand_h
-    cmp #10
-    bcs @eb_next
-    bcc @eb_hit_player
-@eb_stand_h:
-    cmp #player_height
-    bcs @eb_next
-@eb_hit_player:
-    lda #0
-    sta eb_active,x
-    jsr ap_apply_player_damage
-    ldx ap_loop_idx
-    jmp @eb_next
-@eb_reclaim:
-    lda #0
-    sta eb_active,x
-@eb_next:
-    inx
-    cpx #ap_max_ebolts
-    beq :+
-    jmp @eb_loop
-:
-    rts
-
-; --- Data-driven multi-part boss encounter, arena lock, key drop ---
-ap_update_boss:
-    lda sd_flags
-    and #sd_flag_has_boss
-    bne :+
-    rts
-:
-    lda ap_boss_state
-    cmp #boss_active
-    bne :+
-    jmp @boss_step
-:
-    cmp #boss_idle
-    beq :+
-    rts
-:
-    lda sd_flags
-    and #sd_flag_vertical
-    bne @check_vert_boss_trig
-    ; Horizontal stage: trigger when player_x >= sd_boss_trig_x
-    lda player_x+1
-    cmp sd_boss_trig_x+1
-    bcs :+
-    rts
-:
-    bne @start_boss
-    lda player_x
-    cmp sd_boss_trig_x
-    bcs @start_boss
-    rts
-@check_vert_boss_trig:
-    ; Vertical stage: trigger when grounded and player_y <= sd_boss_trig_y
-    lda ap_state
-    cmp #ap_state_ground
-    beq :+
-    rts
-:
-    lda ap_player_y_hi
-    cmp sd_boss_trig_y+1
-    bcc @start_boss
-    beq :+
-    rts
-:
-    lda player_feet
-    cmp sd_boss_trig_y
-    beq @start_boss
-    bcc @start_boss
-    rts
-@start_boss:
-    lda #boss_active
-    sta ap_boss_state
-    lda #1
-    sta ap_boss_lock
-    lda sd_boss_hp
-    sta ap_boss_hp
-    lda sd_boss_shield
-    sta ap_boss_shield_hp
-    lda sd_boss_start_x
-    sta ap_boss_x_lo
-    lda sd_boss_start_x+1
-    sta ap_boss_x_hi
-    lda sd_boss_y
-    sta ap_boss_y
-    lda sd_boss_y+1
-    sta ap_boss_y_hi
-    lda #0
-    sta ap_boss_dir
-    sta ap_boss_flash
-    sta sched_group
-    sta sched_zombies_live
-    lda sd_boss_fire_per
-    sta ap_boss_timer
-    ; Clear active regular enemies, bolts, platforms, and stray items (<=8 sprites/scanline).
-    ldx #ap_max_enemies - 1
-    lda #0
-:
-    sta en_type,x
-    dex
-    bpl :-
-    ldx #ap_max_ebolts - 1
-:
-    sta eb_active,x
-    dex
-    bpl :-
-    ldx #ap_max_plats - 1
-:
-    sta plat_type,x
-    dex
-    bpl :-
-    ldx #ap_max_items - 1
-:
-    sta item_type,x
-    dex
-    bpl :-
-    lda sd_bgm_boss
-    jmp call_bank8_play_song
-@boss_done:
-    rts
-
-@boss_step:
-    lda ap_boss_flash
-    beq :+
-    dec ap_boss_flash
-:
-    lda ap_boss_timer
-    and #1
-    bne @boss_fire_check
-    lda ap_boss_dir
-    bne @boss_move_right
-    lda ap_boss_x_lo
-    bne :+
-    dec ap_boss_x_hi
-:
-    dec ap_boss_x_lo
-    lda ap_boss_x_hi
-    cmp sd_boss_min_x+1
-    bne @boss_fire_check
-    lda ap_boss_x_lo
-    cmp sd_boss_min_x
-    bne @boss_fire_check
-    lda #1
-    sta ap_boss_dir
-    bne @boss_fire_check
-@boss_move_right:
-    inc ap_boss_x_lo
-    bne :+
-    inc ap_boss_x_hi
-:
-    lda ap_boss_x_hi
-    cmp sd_boss_max_x+1
-    bne @boss_fire_check
-    lda ap_boss_x_lo
-    cmp sd_boss_max_x
-    bne @boss_fire_check
-    lda #0
-    sta ap_boss_dir
-
-@boss_fire_check:
-    dec ap_boss_timer
-    bne @boss_done
-    lda sd_boss_fire_per
-    sta ap_boss_timer
-    jmp ap_boss_fire_bolt
-
-ap_boss_fire_bolt:
-    ; Cap boss bolts to 1 active (slot 0) so total scanline sprites stay <= 8.
-    ldy #0
-    lda eb_active+0
-    beq @bfb_alloc
-    rts
-@bfb_alloc:
-    lda #1
-    sta eb_active,y
-    lda ap_boss_x_lo
-    sec
-    sbc #12
-    sta eb_x_lo,y
-    lda ap_boss_x_hi
-    sbc #0
-    sta eb_x_hi,y
-    lda ap_boss_y
-    sec
-    ldx ap_boss_dir
-    bne @bfb_high
-    sbc #9
-    jmp @bfb_set_y
-@bfb_high:
-    sbc #22
-@bfb_set_y:
-    sta eb_y,y
-    lda ap_boss_y_hi
-    sbc #0
-    sta eb_y_hi,y
-    lda #$fe
-    sta eb_vx,y
-    lda #120
-    sta eb_timer,y
-    rts
-
-; Carry set if shot slot ap_loop_idx hits active boss.
-ap_shot_check_boss:
-    lda ap_boss_state
-    cmp #boss_active
-    beq :+
-    clc
-    rts
-:
-    ldx ap_loop_idx
-    sec
-    lda ps_x_lo,x
-    sbc ap_boss_x_lo
-    sta ap_tmp0
-    lda ps_x_hi,x
-    sbc ap_boss_x_hi
-    sta ap_tmp1
-    clc
-    lda ap_tmp0
-    adc #14
-    sta ap_tmp0
-    lda ap_tmp1
-    adc #0
-    bne @boss_shot_miss
-    lda ap_tmp0
-    cmp #29
-    bcs @boss_shot_miss
-    ; 16-bit Y: boss_y - 32 <= ps_y < boss_y => 1 <= boss_y - ps_y <= 32
-    sec
-    lda ap_boss_y
-    sbc ps_y,x
-    sta ap_tmp0
-    lda ap_boss_y_hi
-    sbc ps_y_hi,x
-    bne @boss_shot_miss
-    lda ap_tmp0
-    beq @boss_shot_miss
-    cmp #33
-    bcs @boss_shot_miss
-    ; Hit confirmed!
-    lda #8
-    sta ap_boss_flash
-    lda ap_boss_shield_hp
-    beq @boss_core_hit
-    lda ap_tmp0
-    cmp #17
-    bcs @boss_core_hit          ; Shot hit upper head region (boss_y - ps_y >= 17)
-    dec ap_boss_shield_hp
-    sec
-    rts
-@boss_core_hit:
-    dec ap_boss_hp
-    bne @boss_hit_done
-    lda #boss_defeated
-    sta ap_boss_state
-    ldy #ap_max_ebolts - 1
-    lda #0
-:
-    sta eb_active,y
-    dey
-    bpl :-
-    lda #item_key
-    sta item_type+3
-    lda ap_boss_x_lo
-    sta item_x_lo+3
-    lda ap_boss_x_hi
-    sta item_x_hi+3
-    lda ap_boss_y
-    sta item_y+3
-    lda ap_boss_y_hi
-    sta item_y_hi+3
-    lda #ap_score_boss
-    jsr ap_add_score
-@boss_hit_done:
-    sec
-    rts
-@boss_shot_miss:
-    clc
-    rts
-
-; Draw 16x32 Unicorn Cyclops boss in OAM slots 11-14 (4 sprites):
-; Head/torso ($77/$79) + Legs/armor ($7b/$7d); max scanline = 8 sprites.
-ap_draw_boss:
-    lda #11 * 4
-    sta draw_slot
-    lda #3
-    ldx ap_boss_flash
-    beq :+
-    lda #1
-:
-    sta draw_palette
-    lda #boss_head_tile
-    sta draw_tile
-    ldy #33
-    lda ap_boss_y
-    ldx ap_boss_y_hi
-    jsr ap_set_sprite_y_off
-    lda ap_boss_x_lo
-    ldx ap_boss_x_hi
-    jsr draw_pair
-
-    lda #3
-    ldx ap_boss_shield_hp
-    beq :+
-    lda #0
-:
-    ldx ap_boss_flash
-    beq :+
-    lda #1
-:
-    sta draw_palette
-    lda #$7b
-    sta draw_tile
-    ldy #17
-    lda ap_boss_y
-    ldx ap_boss_y_hi
-    jsr ap_set_sprite_y_off
-    lda ap_boss_x_lo
-    ldx ap_boss_x_hi
-    jmp draw_pair
-
-; Weapon projectile sprite/palette lookup tables (0=Lance, 1=Dagger, 2=Torch, 3=Shield)
-ap_shot_tile_tbl:
-    .byte $09, $61, $63, $67
-ap_shot_pal_tbl:
-    .byte 0, 0, 1, 1
-
-; Item sprite/palette lookup tables (0=none, 1=armor, 2=dagger, 3=torch, 4=lance, 5=key, 6=shield)
-ap_item_tile_tbl:
-    .byte $75, $73, $61, $63, $09, $71, $67
-ap_item_pal_tbl:
-    .byte 1, 0, 0, 1, 0, 1, 1

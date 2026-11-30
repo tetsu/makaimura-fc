@@ -1,34 +1,56 @@
-; Bank 8 ($C000-$DFFF): VRC7a FM 6-voice + APU BGM/SE sound driver.
-; Plays faithful arcade Makaimura (Revision G) music data stored in BANK9
-; ($8000-$9FFF data window, temporarily banked in during snd_play_song/snd_tick).
+; Bank 8 ($C000-$DFFF): VRC7a FM 6-voice music + APU/FM sound effects.
+; Plays the Revision G songs that tools/convert-revg-music.py converts from the Z80 sound
+; ROM (src/arcade-music-data.inc): six FM channels, like the arcade's two YM2203s. The
+; tables are in this bank; each song's streams are in a data bank (arc_song_bank) that
+; is mapped at $8000 while the driver reads them.
 ; Uses WRAM_SND ($7800+) and calls fixed-bank fm_write so the hardware
 ; $9010 (>=6 cycles) and $9030 (>=42 cycles) wait rules are always respected.
 
 snd_song_none     = 0
-snd_song_title    = 1   ; Arcade Start Demo jingle
-snd_song_stage    = 2   ; Arcade Stage 1 & 2 (Graveyard & Forest)
-snd_song_boss     = 3   ; Arcade Boss theme
-snd_song_clear    = 4   ; Arcade Stage Clear jingle
-snd_song_gameover = 5   ; Arcade Game Over jingle
-snd_song_stage3   = 6   ; Arcade Stage 3 & 4 (Cavern & Bridge)
-snd_song_stage5   = 7   ; Arcade Stage 5 & 6 (Castle)
-snd_song_max      = 7
+snd_song_title    = 1   ; $36, $3C, $3D, $3A: the opening demo
+snd_song_stage    = 2   ; $2B: sections 0-1 (graveyard and forest)
+snd_song_boss     = 3   ; $2D: the section 0-1 boss pages
+snd_song_clear    = 4   ; $3B: after the key is taken
+snd_song_gameover = 5   ; $2F
+snd_song_stage3   = 6   ; $33: sections 2-3
+snd_song_stage5   = 7   ; $29: sections 4-5
+snd_song_miss     = 8   ; $31: a death with lives left
+snd_song_key      = 9   ; $3E: key appearance fanfare
+snd_song_name_entry = 10 ; $26: high-score name entry theme
+snd_song_map      = 11  ; $30: Makai progression map / stage start jingle
+snd_song_ending   = 12  ; $32: Loop 2 true ending theme (21s)
+snd_song_loop1_end = 13 ; $1C: Loop 1 illusion ending jingle (4.6s)
+snd_song_max      = 13
 
 snd_se_none       = 0
-snd_se_shot       = 1
-snd_se_damage     = 2
-snd_se_key        = 3
-snd_se_max        = snd_se_key
+snd_se_shot      = 1
+snd_se_damage    = 2
+snd_se_key       = 3
+snd_se_pickup    = 4
+snd_se_hit       = 5
+snd_se_kill      = 6
+snd_se_clank     = 7
+snd_se_death     = 8
+snd_se_efire     = 9
+snd_se_rise      = 10
+snd_se_start     = 11
+snd_se_stomp     = 12
+snd_se_thunder   = 13
+snd_se_jump      = 14
+snd_se_land      = 15
+snd_se_max       = 15
 
 snd_fm_channels   = 6
-snd_music_bank    = 9
 
-; Sequence stream commands (in BANK9):
-;   $00       : rest / key-off, followed by 1-byte duration (frames)
-;   $01..$54  : note MIDI 24..107 (C1..B7), followed by 1-byte duration (frames)
-;   $55       : hold current note without re-keyon, followed by 1-byte duration
-;   $FE       : end of non-looping song
-;   $FF lo hi : jump to 16-bit loop pointer in BANK9
+; Sequence stream commands (one stream per FM channel):
+;   $00 dd       key off (the pitch stays for the release), then wait dd frames
+;   $01-$5F dd   key on note n (MIDI n - 1), then wait dd frames
+;   $60 dd       wait dd frames
+;   $61 nn dd    change the pitch to note nn without a new attack, then wait dd frames
+;   $62 ii       set the instrument and volume ($30+ch), then read the next command
+;   $63 pp       load custom patch pp (arc_patches) into $00-$07, then read on
+;   $FE          end of this channel (a held note keeps sounding, as in the arcade)
+;   $FF lo hi    jump
 
 .segment "WRAM_SND"
 ; Preserve $7800..$7807 exact offsets for Mesen audio smoke tests.
@@ -46,16 +68,22 @@ snd_fm_ptr_hi:      .res snd_fm_channels
 snd_fm_wait:        .res snd_fm_channels
 snd_fm_inst:        .res snd_fm_channels    ; $30+ch shadow
 snd_fm_fnum_lo:     .res snd_fm_channels    ; $10+ch shadow
-snd_fm_fnum_hi:     .res snd_fm_channels    ; $20+ch shadow
-
-snd_drm_ptr_lo:     .res 1                  ; 16-bit stream pointer for APU drum track
-snd_drm_ptr_hi:     .res 1
-snd_drm_wait:       .res 1
+snd_fm_fnum_hi:     .res snd_fm_channels    ; $20+ch shadow (bit 4 = key on)
+snd_song_bank:      .res 1                  ; the data bank of the playing song
 
 snd_tmp0:           .res 1
 snd_tmp1:           .res 1
 snd_ch:             .res 1
 snd_saved_bank0:    .res 1
+snd_call_arg:       .res 1                  ; the song or effect call_bank8_play_* passes on
+snd_call_x:         .res 1                  ; X kept across call_bank8_play_se
+snd_se_ptr_lo:      .res 3                  ; effect streams: pulse 1, pulse 2, noise
+snd_se_ptr_hi:      .res 3                  ; (0 = idle)
+snd_se_chpri:       .res 3                  ; the priority of the effect on each channel
+snd_se_last_hi:     .res 3                  ; the last $4003/$4007 value
+snd_se_new_lo:      .res 1
+snd_lock:           .res 1                  ; >0 while main or NMI owns Bank 8 / VRC7 audio
+snd_nmi_missed:     .res 1                  ; >0 when NMI fired during a locked main call
 
 .segment "BANK8"
     .byte bank_tag_base + 8
@@ -72,10 +100,12 @@ snd_init:
     sta snd_se_fm_mask
     sta snd_se_apu_mask
     sta snd_tick_count
+    sta snd_nmi_missed
     jmp snd_silence_all
 
 ; Silence all 6 FM voices and all APU channels cleanly.
 snd_silence_all:
+    jsr snd_se_stop_all
     lda #0
     jsr set_apu_channels
     sta $4000
@@ -94,15 +124,10 @@ snd_silence_all:
     bpl @sil_fm
     rts
 
-; A = song ID (0..snd_song_max). Resets all voices, loads the song's shared FM
-; custom patch into $00..$07 if changed, and initializes all 6 FM + drum tracks.
+; A = song ID (0..snd_song_max). Resets all voices, loads the song's first custom
+; patch into $00..$07 and points the six FM channels at their streams.
 snd_play_song:
     sta snd_tmp0
-    lda prg_bank0
-    sta snd_saved_bank0
-    lda #snd_music_bank
-    jsr select_bank0
-
     jsr snd_silence_all
     lda #0
     sta snd_se_id
@@ -118,195 +143,265 @@ snd_play_song:
     cmp #snd_song_max + 1
     bcs @stop_song
 
-    ; Load shared FM custom patch ($00..$07) for this song if needed.
     tax
-    lda arc_song_patch_id,x
-    cmp snd_custom_patch
-    beq @patch_ready
-    sta snd_custom_patch
+    lda arc_song_bank - 1,x
+    sta snd_song_bank
+    lda arc_song_patch - 1,x
     jsr snd_load_custom_patch
-@patch_ready:
-    ; Initialize FM channel instruments & 16-bit stream pointers.
+    ; The six streams; each starts by setting its instrument ($62).
     ldx snd_song_id
-    lda arc_song_inst_base,x
-    sta snd_tmp1
-    lda arc_song_trk_offset,x
-    sta snd_tmp0
-
+    lda #0
+:
+    dex
+    beq :+
+    clc
+    adc #snd_fm_channels
+    bne :-
+:
+    tay
     ldx #0
 @init_fm_ch:
     lda #0
     sta snd_fm_fnum_lo,x
     sta snd_fm_fnum_hi,x
+    sta snd_fm_inst,x
     lda #1
     sta snd_fm_wait,x
-
-    ldy snd_tmp0
     lda arc_trk_lo,y
     sta snd_fm_ptr_lo,x
     lda arc_trk_hi,y
     sta snd_fm_ptr_hi,x
-    inc snd_tmp0
-
-    ldy snd_tmp1
-    lda arc_inst_presets,y
-    sta snd_fm_inst,x
-    inc snd_tmp1
-    ; Program $30+ch right away.
-    tay
-    txa
-    ora #$30
-    jsr fm_write
-
+    iny
     inx
     cpx #snd_fm_channels
     bne @init_fm_ch
-
-    ; Initialize APU drum track (7th track of the song).
-    ldy snd_tmp0
-    lda arc_trk_lo,y
-    sta snd_drm_ptr_lo
-    lda arc_trk_hi,y
-    sta snd_drm_ptr_hi
-    lda #1
-    sta snd_drm_wait
-
-    ; Enable APU Triangle ($04) + Noise ($08) = $0C for drums.
-    lda #$0c
-    jsr set_apu_channels
     lda #1
     sta snd_playing
-    jmp @restore_bank0
+    rts
 
 @stop_song:
     lda #0
     sta snd_playing
-@restore_bank0:
-    lda snd_saved_bank0
-    jmp select_bank0
+    rts
 
-; A = custom patch index (0 = arcade bright brass/organ lead, 1 = boss sharp FM lead).
+; A = custom patch index (arc_patches, 8 bytes each). Preserves X.
 snd_load_custom_patch:
+    sta snd_custom_patch
+    stx snd_tmp1
     asl a
     asl a
     asl a
     tax
-    ldy #0
-    sty snd_tmp1
+    lda #0
+    sta snd_tmp0
 @patch_loop:
-    lda snd_custom_patches,x
-    tay
-    lda snd_tmp1
+    ldy arc_patches,x
+    lda snd_tmp0
     jsr fm_write
     inx
-    inc snd_tmp1
-    lda snd_tmp1
+    inc snd_tmp0
+    lda snd_tmp0
     cmp #8
     bne @patch_loop
+    ldx snd_tmp1
     rts
 
 ; A = SE ID (1=shot, 2=damage, 3=key).
+; A = effect id. Each of its streams takes its APU channel unless an effect of higher
+; priority is playing there. Keeps X and Y (enemy code calls this with an object index).
 snd_play_se:
-    cmp #snd_se_none
-    beq @se_done
-    ; Damage and Key SEs have higher priority than shot SE.
-    cmp #snd_se_shot
-    bne @accept_se
-    lda snd_se_id
-    cmp #snd_se_damage
-    beq @se_done
-    cmp #snd_se_key
-    beq @se_done
-    lda #snd_se_shot
-@accept_se:
-    sta snd_tmp0
-    ; Clean up any APU channels owned by a previously active SE before starting the new one.
-    lda snd_se_apu_mask
-    and #$02
-    beq @accept_chk_noi
-    lda apu_channels
-    and #$fd
-    jsr set_apu_channels
-@accept_chk_noi:
-    lda snd_se_apu_mask
-    and #$08
-    beq @accept_dispatch
-    lda #$30
-    sta $400c
-@accept_dispatch:
+    stx snd_call_x
+    cmp #snd_se_max + 1
+    bcs @done
+    tax
+    beq @done
+    stx snd_tmp0
+    sty snd_tmp1
+    lda snd_se_ch_a,x
+    ldy snd_se_ptr_a_lo,x
+    sty snd_se_new_lo
+    ldy snd_se_ptr_a_hi,x
+    jsr snd_se_take
+    ldx snd_tmp0
+    lda snd_se_ch_b,x
+    ldy snd_se_ptr_b_lo,x
+    sty snd_se_new_lo
+    ldy snd_se_ptr_b_hi,x
+    jsr snd_se_take
     lda snd_tmp0
     sta snd_se_id
-    cmp #snd_se_shot
-    beq @start_se_shot
-    cmp #snd_se_damage
-    beq @start_se_damage
-    cmp #snd_se_key
-    beq @start_se_key
-@se_done:
+    ldy snd_tmp1
+@done:
+    ldx snd_call_x
     rts
 
-@start_se_shot:
-    lda #6
-    sta snd_se_timer
-    lda #$02                    ; Pulse 2
-    sta snd_se_apu_mask
-    lda #0
-    sta $4005
+; A = channel ($ff none), snd_se_new_lo/Y = stream, snd_tmp0 = effect id.
+snd_se_take:
+    cmp #3
+    bcs @no
+    tax
+    lda snd_se_ptr_hi,x
+    beq @free
+    stx snd_ch
+    ldx snd_tmp0
+    lda snd_se_pri,x
+    ldx snd_ch
+    cmp snd_se_chpri,x
+    bcc @no
+@free:
+    tya
+    sta snd_se_ptr_hi,x
+    lda snd_se_new_lo
+    sta snd_se_ptr_lo,x
+    ldy snd_tmp0
+    lda snd_se_pri,y
+    sta snd_se_chpri,x
+    lda #$ff
+    sta snd_se_last_hi,x        ; the first pulse frame writes the period high byte
     lda apu_channels
-    ora #$02
+    ora snd_se_enable,x
     jsr set_apu_channels
-    lda #0
-    sta $4007
+    cpx #2
+    beq @noise
+    txa
+    asl a
+    asl a
+    tax
+    lda #$08                    ; sweep off (negate, so low periods are not muted)
+    sta $4001,x
+@no:
     rts
-
-@start_se_damage:
-    lda #14
-    sta snd_se_timer
-    lda #$20                    ; Preempt FM ch5
-    sta snd_se_fm_mask
-    lda #$08                    ; Preempt APU Noise
-    sta snd_se_apu_mask
-    ; Key-off FM ch5 then program metallic FM crash instrument ($35 = inst 15, vol 2).
-    lda #$25
-    ldy #0
-    jsr fm_write
-    lda #$35
-    ldy #$f2
-    jsr fm_write
-    lda #$15
-    ldy #$80
-    jsr fm_write
-    lda #$25
-    ldy #$14                    ; Key-on, block 2
-    jsr fm_write
-    ; APU noise burst
-    lda apu_channels
-    ora #$08
-    jsr set_apu_channels
-    lda #$3c
-    sta $400c
-    lda #$0a
-    sta $400e
+@noise:
     lda #$08
     sta $400f
     rts
 
-@start_se_key:
-    lda #18
-    sta snd_se_timer
-    lda #$20                    ; Preempt FM ch5
-    sta snd_se_fm_mask
+snd_se_enable:
+    .byte $01, $02, $08
+
+; Stop every effect (the pause, a new song).
+snd_se_stop_all:
     lda #0
-    sta snd_se_apu_mask
-    lda #$25
-    ldy #0
-    jsr fm_write
-    lda #$35
-    ldy #$31                    ; Bell/piano preset, loud
-    jsr fm_write
+    sta snd_se_ptr_hi+0
+    sta snd_se_ptr_hi+1
+    sta snd_se_ptr_hi+2
+    sta snd_se_id
     rts
 
-; Per-frame sound driver update (called once per frame from main loop).
+; One frame of each playing stream.
+snd_update_se:
+    ldx #2
+@ch:
+    lda snd_se_ptr_hi,x
+    beq @next
+    sta snd_ptr+1
+    lda snd_se_ptr_lo,x
+    sta snd_ptr
+    ldy #0
+    lda (snd_ptr),y
+    cmp #$ff
+    beq @end
+    cpx #2
+    beq @noise
+    pha
+    txa
+    asl a
+    asl a
+    sta snd_tmp0                ; the channel's register offset
+    pla
+    stx snd_ch
+    ldx snd_tmp0
+    sta $4000,x
+    iny
+    lda (snd_ptr),y
+    sta $4002,x
+    iny
+    lda (snd_ptr),y
+    ldx snd_ch
+    cmp snd_se_last_hi,x
+    beq :+
+    sta snd_se_last_hi,x        ; a $4003 write restarts the phase: only on a change
+    ldx snd_tmp0
+    sta $4003,x
+    ldx snd_ch
+:
+    lda #3
+    bne @advance
+@noise:
+    sta $400c
+    iny
+    lda (snd_ptr),y
+    sta $400e
+    lda #2
+@advance:
+    clc
+    adc snd_se_ptr_lo,x
+    sta snd_se_ptr_lo,x
+    bcc @next
+    inc snd_se_ptr_hi,x
+    bne @next
+@end:
+    lda #0
+    sta snd_se_ptr_hi,x
+    lda #$30                    ; silent, constant volume
+    cpx #2
+    beq :+
+    stx snd_ch
+    txa
+    asl a
+    asl a
+    tax
+    lda #$30
+    sta $4000,x
+    ldx snd_ch
+    jmp @next
+:
+    sta $400c
+@next:
+    dex
+    bmi :+
+    jmp @ch
+:
+    lda snd_se_ptr_hi+0
+    ora snd_se_ptr_hi+1
+    ora snd_se_ptr_hi+2
+    bne :+
+    sta snd_se_id
+:
+    rts
+
+; NMI lag-frame audio entry (Bank 8 mapped at $C000): keeps BGM/SFX running at 60 Hz even
+; when update_game overruns VBlank, while preserving prg_bank0 and map_cached_col.
+snd_nmi_entry:
+    lda game_paused
+    bne @skip
+    lda scene
+    cmp #stage_view_scene
+    beq @skip
+    lda snd_lock
+    beq @run
+    inc snd_nmi_missed
+@skip:
+    rts
+@run:
+    inc snd_lock
+    cli
+    lda #0
+    sta snd_nmi_missed
+    lda prg_bank0
+    pha
+    lda map_cached_col
+    pha
+    jsr snd_tick
+    pla
+    sta map_cached_col
+    pla
+    sta prg_bank0
+    sta $8000
+    dec snd_lock
+    rts
+
+; Per-frame sound driver update.
 snd_tick:
     inc snd_tick_count
     ; Bridge legacy shot_sound_pending flag into SE driver.
@@ -323,351 +418,277 @@ snd_tick:
     beq @tick_done
     lda prg_bank0
     sta snd_saved_bank0
-    lda #snd_music_bank
+    lda snd_song_bank
     jsr select_bank0
     jsr snd_update_fm_bgm
-    jsr snd_update_drum_bgm
     lda snd_saved_bank0
     jsr select_bank0
 @tick_done:
     rts
 
-; Update active SE and restore preempted FM/APU channels upon completion.
-snd_update_se:
-    lda snd_se_id
-    bne :+
-    rts
-:
-    ldx snd_se_timer
-    bne :+
-    jmp @se_finish
-:
-    cmp #snd_se_shot
-    beq @se_u_shot
-    cmp #snd_se_damage
-    beq @se_u_damage
-    cmp #snd_se_key
-    beq @se_u_key
-    jmp @se_finish
-
-@se_u_shot:
-    lda snd_shot_vol-1,x
-    sta $4004
-    lda snd_shot_per-1,x
-    sta $4006
-    dec snd_se_timer
-    beq :+
-    rts
-:
-    jmp @se_finish
-
-@se_u_damage:
-    lda snd_dmg_fnum-1,x
-    tay
-    lda #$15
-    jsr fm_write
-    lda snd_dmg_noise-1,x
-    sta $400c
-    dec snd_se_timer
-    beq :+
-    rts
-:
-    jmp @se_finish
-
-@se_u_key:
-    txa
-    cmp #18
-    beq @key_note0
-    cmp #12
-    beq @key_note1
-    cmp #6
-    beq @key_note2
-    bne @key_dec
-@key_note0:
-    ldy #$ac                    ; C5
-    lda #$15
-    jsr fm_write
-    ldy #$18                    ; Key-on, block 4
-    lda #$25
-    jsr fm_write
-    jmp @key_dec
-@key_note1:
-    ldy #$d9                    ; E5
-    lda #$15
-    jsr fm_write
-    ldy #$18
-    lda #$25
-    jsr fm_write
-    jmp @key_dec
-@key_note2:
-    ldy #$02                    ; G5
-    lda #$15
-    jsr fm_write
-    ldy #$19
-    lda #$25
-    jsr fm_write
-@key_dec:
-    dec snd_se_timer
-    bne @se_u_done
-
-@se_finish:
-    ; Mute Pulse 2 if shot SE owned it.
-    lda snd_se_apu_mask
-    and #$02
-    beq @check_restore_fm
-    lda apu_channels
-    and #$fd
-    jsr set_apu_channels
-@check_restore_fm:
-    ; Restore preempted FM ch5 instrument and pitch from BGM shadow.
-    lda snd_se_fm_mask
-    and #$20
-    beq @clear_se_state
-    lda #$25
-    ldy #0
-    jsr fm_write
-    lda #$35
-    ldy snd_fm_inst+5
-    jsr fm_write
-    lda snd_fm_fnum_hi+5
-    beq @clear_se_state
-    lda #$15
-    ldy snd_fm_fnum_lo+5
-    jsr fm_write
-    lda #$25
-    ldy snd_fm_fnum_hi+5
-    jsr fm_write
-@clear_se_state:
-    lda #0
-    sta snd_se_id
-    sta snd_se_timer
-    sta snd_se_fm_mask
-    sta snd_se_apu_mask
-@se_u_done:
-    rts
-
-; Update all 6 FM BGM voices; channel 5 updates shadow only if preempted by SE.
+; Update the six FM channels. Channel 5 only updates its shadow while an effect owns it.
 snd_update_fm_bgm:
-    lda #0
-    sta snd_ch
-@fm_ch_loop:
-    ldx snd_ch
-    dec snd_fm_wait,x
-    beq @fm_fetch_note
+    ldx #0
+    beq @fm_ch_loop
+@fm_skip:
     jmp @fm_next_ch
-
-@fm_fetch_note:
+@fm_ch_loop:
+    stx snd_ch
+    lda snd_fm_ptr_hi,x
+    beq @fm_skip             ; this channel has ended
+    dec snd_fm_wait,x
+    bne @fm_skip
+@fm_read:
     lda snd_fm_ptr_lo,x
     sta snd_ptr
     lda snd_fm_ptr_hi,x
     sta snd_ptr+1
-
     ldy #0
+@fm_command:
     lda (snd_ptr),y
     cmp #$ff
-    bne @fm_check_end
-    ; Jump to 16-bit loop address in BANK9
+    bne @fm_not_jump
     iny
     lda (snd_ptr),y
-    sta snd_fm_ptr_lo,x
+    pha
     iny
     lda (snd_ptr),y
-    sta snd_fm_ptr_hi,x
-    lda snd_fm_ptr_lo,x
-    sta snd_ptr
-    lda snd_fm_ptr_hi,x
     sta snd_ptr+1
+    pla
+    sta snd_ptr
     ldy #0
-    lda (snd_ptr),y
-@fm_check_end:
+    beq @fm_command
+@fm_not_jump:
+    iny
     cmp #$fe
-    bne @fm_play_note
-    ; Non-looping jingle finished: silence all and stop playback cleanly.
-    jsr snd_silence_all
+    bne :+
+    jmp @fm_channel_end
+:
+    cmp #$62
+    bcs @fm_untimed
+    sta snd_tmp0                ; $00-$61
+    cmp #$61
+    bne :+
+    lda (snd_ptr),y             ; $61: the note
+    iny
+    sta snd_tmp0
+    lda #$80                    ; bit 7 marks the legato
+    ora snd_tmp0
+    sta snd_tmp0
+:
+    lda (snd_ptr),y
+    iny
+    sta snd_fm_wait,x
+    jsr @fm_store_pointer
+    lda snd_tmp0
+    beq @fm_key_off
+    cmp #$60
+    beq @fm_skip
+    jsr @fm_set_pitch           ; $01-$5F or the legato note
+    jsr @fm_owned
+    bcs @fm_skip
+    lda snd_tmp0
+    bmi @fm_write_pitch         ; legato: no new attack
+    txa                         ; key off first, keeping the pitch, so the note attacks again
+    ora #$20
+    tay
+    lda snd_fm_fnum_hi,x
+    and #$0f
+    jsr @fm_write_y_reg
+@fm_write_pitch:
+    txa
+    ora #$10
+    tay
+    lda snd_fm_fnum_lo,x
+    jsr @fm_write_y_reg
+    txa
+    ora #$20
+    tay
+    lda snd_fm_fnum_hi,x
+    jsr @fm_write_y_reg
+    jmp @fm_next_ch
+
+@fm_key_off:
+    lda snd_fm_fnum_hi,x
+    and #$0f
+    sta snd_fm_fnum_hi,x
+    jsr @fm_owned
+    bcs :+
+    txa
+    ora #$20
+    tay
+    lda snd_fm_fnum_hi,x
+    jsr @fm_write_y_reg
+:
+    jmp @fm_next_ch
+
+@fm_untimed:                    ; $62 ii or $63 pp, then the next command
+    sta snd_tmp0
+    lda (snd_ptr),y
+    iny
+    pha
+    jsr @fm_store_pointer
+    pla
+    ldy snd_tmp0
+    cpy #$63
+    beq @fm_patch
+    jsr snd_balance_fm_accompaniment
+    sta snd_fm_inst,x
+    jsr @fm_owned
+    bcc :+
+    jmp @fm_read
+:
+    txa
+    ora #$30
+    tay
+    lda snd_fm_inst,x
+    jsr @fm_write_y_reg
+    jmp @fm_read
+@fm_patch:
+    jsr snd_load_custom_patch
+    jmp @fm_read
+
+@fm_channel_end:
     lda #0
+    sta snd_fm_ptr_hi,x
+    ldy #snd_fm_channels - 1    ; the song ends when every channel has
+:
+    lda snd_fm_ptr_hi,y
+    bne @fm_next_ch
+    dey
+    bpl :-
     sta snd_playing
+
+@fm_next_ch:
+    ldx snd_ch
+    inx
+    cpx #snd_fm_channels
+    beq :+
+    jmp @fm_ch_loop
+:
     rts
 
-@fm_play_note:
-    sta snd_tmp0                ; note cmd ($00=rest, $01..$54=MIDI, $55=hold)
-    iny
-    lda (snd_ptr),y             ; duration in frames
-    sta snd_fm_wait,x
-
-    ; Advance 16-bit stream pointer by 2
-    lda snd_fm_ptr_lo,x
+; The stream pointer of channel X = snd_ptr + Y.
+@fm_store_pointer:
+    tya
     clc
-    adc #2
+    adc snd_ptr
     sta snd_fm_ptr_lo,x
-    bcc :+
-    inc snd_fm_ptr_hi,x
-:
-    lda snd_tmp0
-    cmp #$55
-    bne :+
-    jmp @fm_next_ch             ; Hold current note without re-keyon
-:
-    cmp #0
-    beq @fm_rest
+    lda snd_ptr+1
+    adc #0
+    sta snd_fm_ptr_hi,x
+    rts
 
-    ; Key-on: load F-num low/high from BANK9 84-note table
+; The F-number shadow of channel X from note snd_tmp0 (bit 7 ignored), key on.
+@fm_set_pitch:
+    lda snd_tmp0
+    and #$7f
     tay
     lda arc_fm_fnum_lo,y
     sta snd_fm_fnum_lo,x
     lda arc_fm_fnum_hi,y
     sta snd_fm_fnum_hi,x
-
-    ; If ch5 is preempted by SE, keep shadow updated but do not touch hardware.
-    cpx #5
-    bne @fm_hw_keyon
-    lda snd_se_fm_mask
-    and #$20
-    bne @fm_next_ch
-
-@fm_hw_keyon:
-    ; Key-off first so consecutive notes re-trigger attack cleanly
-    txa
-    ora #$20
-    ldy #0
-    jsr fm_write
-
-    ldx snd_ch
-    txa
-    ora #$10
-    ldy snd_fm_fnum_lo,x
-    jsr fm_write
-
-    ldx snd_ch
-    txa
-    ora #$20
-    ldy snd_fm_fnum_hi,x
-    jsr fm_write
-    jmp @fm_next_ch
-
-@fm_rest:
-    lda #0
-    sta snd_fm_fnum_hi,x
-    cpx #5
-    bne @fm_hw_keyoff
-    lda snd_se_fm_mask
-    and #$20
-    bne @fm_next_ch
-@fm_hw_keyoff:
-    txa
-    ora #$20
-    ldy #0
-    jsr fm_write
-
-@fm_next_ch:
-    inc snd_ch
-    lda snd_ch
-    cmp #snd_fm_channels
-    beq @fm_done
-    jmp @fm_ch_loop
-@fm_done:
     rts
 
-; Update APU percussion (drum) track: $00=rest, $01=kick(Tri), $02=snare(Noise), $03=hihat(Noise)
-snd_update_drum_bgm:
-    dec snd_drm_wait
-    beq :+
+; C set when an effect owns channel X (channel 5 under snd_se_fm_mask bit 5).
+@fm_owned:
+    cpx #5
+    bne :+
+    lda snd_se_fm_mask
+    and #$20
+    cmp #$20
     rts
 :
-
-    lda snd_drm_ptr_lo
-    sta snd_ptr
-    lda snd_drm_ptr_hi
-    sta snd_ptr+1
-
-    ldy #0
-    lda (snd_ptr),y
-    cmp #$ff
-    bne @drm_check_end
-    iny
-    lda (snd_ptr),y
-    sta snd_drm_ptr_lo
-    iny
-    lda (snd_ptr),y
-    sta snd_drm_ptr_hi
-    lda snd_drm_ptr_lo
-    sta snd_ptr
-    lda snd_drm_ptr_hi
-    sta snd_ptr+1
-    ldy #0
-    lda (snd_ptr),y
-@drm_check_end:
-    cmp #$fe
-    beq @drm_done
-
-    sta snd_tmp0
-    iny
-    lda (snd_ptr),y
-    sta snd_drm_wait
-
-    lda snd_drm_ptr_lo
     clc
-    adc #2
-    sta snd_drm_ptr_lo
-    bcc :+
-    inc snd_drm_ptr_hi
-:
-    lda snd_tmp0
-    beq @drm_done
-    cmp #1
-    beq @drm_kick
-    ; Snare (2) or Hi-hat (3) on APU Noise (skip if SE owns Noise)
-    lda snd_se_apu_mask
-    and #$08
-    bne @drm_done
-    lda snd_tmp0
-    cmp #2
-    beq @drm_snare
-    ; Hi-hat: short crisp noise
-    lda #$15
-    sta $400c
-    lda #$02
-    sta $400e
-    lda #$08
-    sta $400f
     rts
-@drm_snare:
-    lda #$19
-    sta $400c
-    lda #$07
-    sta $400e
-    lda #$10
-    sta $400f
-    rts
-@drm_kick:
-    ; Short punchy low triangle kick
-    lda #$0a
-    sta $4008
-    lda #$90
-    sta $400a
-    lda #$02
-    sta $400b
-@drm_done:
+
+; Write A to VRC7 register Y.
+@fm_write_y_reg:
+    sta snd_tmp1
+    tya
+    ldy snd_tmp1
+    jmp fm_write
+
+; Bring up the organ and brass accompaniment on the looping gameplay tracks.
+; Keep at least four attenuation steps on voices that receive the boost.
+snd_balance_fm_accompaniment:
+    cmp #$70
+    bcc @done
+    cmp #$90
+    bcs @done
+    ldy snd_song_id
+    cpy #snd_song_stage
+    beq @accompaniment
+    cpy #snd_song_boss
+    beq @accompaniment
+    cpy #snd_song_stage3
+    beq @accompaniment
+    cpy #snd_song_stage5
+    bne @done
+@accompaniment:
+    sta snd_tmp1
+    and #$0f
+    cmp #7
+    lda snd_tmp1
+    bcc @done
+    sbc #3
+@done:
     rts
 
 ; ---------------------------------------------------------------------------
-; Sound Driver Data Tables (in BANK8)
+; Sound effect tables (in BANK8), from the effect list in the sound effect engine.
+; Each effect has up to two streams: channel (0 pulse 1, 1 pulse 2, 2 noise, $ff none)
+; and a frame list. A pulse frame is $4000 control, period low, period high; a noise
+; frame is $400C control and the $400E period index. $FF ends the stream.
 ; ---------------------------------------------------------------------------
-
-; Two 8-byte VRC7 custom FM patches ($00..$07):
-;   Patch 0: Arcade Makaimura bright gothic lead (brass/organ hybrid)
-;   Patch 1: Arcade Boss sharp biting FM brass
-snd_custom_patches:
-    .byte $21, $21, $18, $07, $f4, $f2, $24, $23  ; Patch 0: stage lead
-    .byte $31, $21, $14, $0f, $f5, $f3, $13, $13  ; Patch 1: boss brass
-
-; Shot SE envelopes (indexed descending 6..1)
-snd_shot_vol:
-    .byte $32, $34, $36, $38, $3a, $3c
-snd_shot_per:
-    .byte $78, $66, $56, $48, $3c, $32
-
-; Damage SE envelopes (indexed descending 14..1)
-snd_dmg_fnum:
-    .byte $30, $34, $38, $3c, $40, $46, $4c, $52, $58, $60, $68, $70, $78, $80
-snd_dmg_noise:
-    .byte $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $3a, $3b, $3c, $3d
+snd_se_pri:
+    .byte 0, 1, 5, 4, 3, 2, 3, 2, 6, 1, 1, 5, 2, 4, 1, 1
+snd_se_ch_a:
+    .byte $ff, $01, $02, $00, $00, $02, $01, $01, $00, $01, $01, $00, $02, $02, $01, $02
+snd_se_ch_b:
+    .byte $ff, $ff, $00, $ff, $ff, $01, $ff, $02, $ff, $ff, $ff, $01, $01, $ff, $ff, $ff
+snd_se_ptr_a_lo:
+    .byte 0, <snd_se_shot_0, <snd_se_damage_0, <snd_se_key_0, <snd_se_pickup_0, <snd_se_hit_0, <snd_se_kill_0, <snd_se_clank_0, <snd_se_death_0, <snd_se_efire_0, <snd_se_rise_0, <snd_se_start_0, <snd_se_stomp_0, <snd_se_thunder_0, <snd_se_jump_0, <snd_se_land_0
+snd_se_ptr_a_hi:
+    .byte 0, >snd_se_shot_0, >snd_se_damage_0, >snd_se_key_0, >snd_se_pickup_0, >snd_se_hit_0, >snd_se_kill_0, >snd_se_clank_0, >snd_se_death_0, >snd_se_efire_0, >snd_se_rise_0, >snd_se_start_0, >snd_se_stomp_0, >snd_se_thunder_0, >snd_se_jump_0, >snd_se_land_0
+snd_se_ptr_b_lo:
+    .byte 0, <snd_se_none_stream, <snd_se_damage_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_hit_1, <snd_se_none_stream, <snd_se_clank_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream, <snd_se_start_1, <snd_se_stomp_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream
+snd_se_ptr_b_hi:
+    .byte 0, >snd_se_none_stream, >snd_se_damage_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_hit_1, >snd_se_none_stream, >snd_se_clank_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream, >snd_se_start_1, >snd_se_stomp_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream
+snd_se_none_stream:
+    .byte $ff
+.include "revg-se-data.inc"
+; Title START chime (modeled on arcade $35 coin/start bell trill:
+; C#6 ($63, 1109 Hz) / D6 ($5E, 1175 Hz) alternating every 4 frames on Pulse 1,
+; with octave-up shimmer echo C#7 ($31) / D7 ($2F) on Pulse 2).
+snd_se_start_0:
+    .byte $7f, $63, $00, $7d, $63, $00, $7a, $63, $00, $77, $63, $00
+    .byte $7f, $5e, $00, $7d, $5e, $00, $7a, $5e, $00, $77, $5e, $00
+    .byte $7e, $63, $00, $7c, $63, $00, $79, $63, $00, $76, $63, $00
+    .byte $7e, $5e, $00, $7c, $5e, $00, $79, $5e, $00, $76, $5e, $00
+    .byte $7d, $63, $00, $7b, $63, $00, $78, $63, $00, $75, $63, $00
+    .byte $7c, $5e, $00, $7a, $5e, $00, $77, $5e, $00, $74, $5e, $00
+    .byte $7b, $63, $00, $79, $63, $00, $76, $63, $00, $73, $63, $00
+    .byte $7a, $5e, $00, $78, $5e, $00, $75, $5e, $00, $72, $5e, $00
+    .byte $78, $63, $00, $76, $63, $00, $74, $63, $00, $72, $63, $00
+    .byte $76, $5e, $00, $74, $5e, $00, $72, $5e, $00, $70, $5e, $00
+    .byte $ff
+snd_se_start_1:
+    .byte $b0, $31, $00, $b0, $31, $00, $b0, $31, $00, $b0, $31, $00
+    .byte $bd, $31, $00, $bb, $31, $00, $b9, $31, $00, $b7, $31, $00
+    .byte $bd, $2f, $00, $bb, $2f, $00, $b9, $2f, $00, $b7, $2f, $00
+    .byte $bc, $31, $00, $ba, $31, $00, $b8, $31, $00, $b6, $31, $00
+    .byte $bc, $2f, $00, $ba, $2f, $00, $b8, $2f, $00, $b6, $2f, $00
+    .byte $bb, $31, $00, $b9, $31, $00, $b7, $31, $00, $b5, $31, $00
+    .byte $ba, $2f, $00, $b8, $2f, $00, $b6, $2f, $00, $b4, $2f, $00
+    .byte $b9, $31, $00, $b7, $31, $00, $b5, $31, $00, $b3, $31, $00
+    .byte $b8, $2f, $00, $b6, $2f, $00, $b4, $2f, $00, $b2, $2f, $00
+    .byte $b6, $31, $00, $b4, $31, $00, $b2, $31, $00, $b1, $31, $00
+    .byte $ff
+; Opening thunder rumble (arcade $3C/$3D noise crash & rolling rumble).
+snd_se_thunder_0:
+    .byte $3f, $06, $3f, $07, $3e, $08, $3f, $09, $3e, $0a, $3d, $0b
+    .byte $3e, $0a, $3d, $0b, $3c, $0c, $3d, $0b, $3c, $0c, $3b, $0d
+    .byte $3c, $0c, $3b, $0d, $3a, $0e, $3a, $0d, $39, $0e, $38, $0f
+    .byte $38, $0e, $37, $0f, $36, $0e, $36, $0f, $35, $0f, $34, $0f
+    .byte $33, $0f, $32, $0f, $31, $0f, $ff

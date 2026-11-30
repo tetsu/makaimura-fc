@@ -65,6 +65,7 @@ show_stage_view:
     sta arcade_mode
     lda #0
     sta pan_y_page
+    sta campaign_stage
     tay
     jsr draw_pan
     jsr call_bank3_load_stage_visuals
@@ -106,12 +107,7 @@ update_stage_view:
 draw_pan:
     sta pan_x+1
     sty pan_y
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    sta pan_tile_x
+    jsr pan_set_tile_x
     tya
     lsr a
     lsr a
@@ -119,13 +115,11 @@ draw_pan:
     clc
     adc #pan_page_rows
     sta pan_tile_y
+    ; Tile columns are 9-bit: a 14-page stage reaches tile 447.
     lda stage_cp_x_hi
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
+    jsr pan_page_tile
     sta z:checkpoint_tile_x
+    stx checkpoint_tile_x_hi
     lda stage_cp_x_lo
     lsr a
     lsr a
@@ -134,13 +128,13 @@ draw_pan:
     sec
     sbc #1
     sta z:checkpoint_tile_x
+    bcs :+
+    dec checkpoint_tile_x_hi
+:
     lda stage_goal_x_hi
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
+    jsr pan_page_tile
     sta goal_tile_x
+    stx goal_tile_x_hi
     lda stage_goal_x_lo
     lsr a
     lsr a
@@ -183,6 +177,30 @@ draw_pan:
     jsr load_trial_background_banked
 :
 .endif
+.ifdef REVG_STAGE1
+    ; revg_bg_active: 1=S1, 2=S4, 3=S7 (1-axis); 4=S2, 5=S3, 6=S5, 7=S6 (2-axis).
+    lda #0
+    sta revg_bg_active
+    lda arcade_mode
+    beq pan_initial_rows
+    ldx campaign_stage
+    cpx #8
+    bcs pan_initial_rows
+    lda @revg_stage_bg_mode,x
+    beq pan_initial_rows
+    sta revg_bg_active
+    cmp #4
+    bcs pan_initial_rows
+    lda #$80
+    sta $e000           ; Vertical mirroring: a 64-column ring (Stages 1, 4 & 7).
+    lda #pan_no_update
+    sta pan_need_row
+    sta pan_need_col
+    ldx #0
+    jmp call_bank50_bg
+@revg_stage_bg_mode:
+    .byte 0, 1, 4, 5, 2, 6, 7, 3
+.endif
 pan_initial_rows:
     jsr prepare_pan_row
     jsr upload_pan_row
@@ -190,6 +208,9 @@ pan_initial_rows:
     lda pan_need_row
     cmp pan_tile_y
     bne pan_initial_rows
+    lda #pan_no_update
+    sta pan_need_row
+    sta pan_need_col
     rts
 
 advance_pan:
@@ -204,14 +225,11 @@ prepare_pan:
     sta pan_need_row
     sta pan_need_col
     jsr pan_move_x
+prepare_pan_moved:
     jsr pan_move_y
+prepare_pan_after_y:
     lda pan_x+1
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    sta pan_tile_x
+    jsr pan_set_tile_x
     lda pan_x
     lsr a
     lsr a
@@ -244,12 +262,78 @@ pan_row_ready:
     lda pan_tile_x
     clc
     adc pan_col_offset,x
+    sta pan_data_x
+    lda pan_tile_x_hi
+    adc #0
+    sta pan_data_x_hi
+    lda pan_data_x
+    and #31              ; Only the ring column; bit 7 would read as "no update".
     sta pan_need_col
     jsr prepare_pan_column
 :
     rts
 
+.ifdef REVG_STAGE1
+; prepare_pan with extra horizontal pixels in bits 6-4 of pan_directions (the arcade
+; camera, arcade-player.inc) and extra vertical pixels in pan_y_steps (up to 4 extra,
+; so 5 px/frame total matches Arthur's max fall speed). Under 8 px in each axis, so at
+; most one new row and one new column per frame.
+prepare_pan_steps:
+    lda #pan_no_update
+    sta pan_need_row
+    sta pan_need_col
+:
+    jsr pan_move_x
+    lda pan_directions
+    and #$70
+    beq :+
+    lda pan_directions
+    sec
+    sbc #$10
+    sta pan_directions
+    jmp :-
+:
+    jsr pan_move_y
+    lda pan_y_steps
+    beq @y_done
+:
+    jsr pan_move_y
+    dec pan_y_steps
+    bne :-
+@y_done:
+    jmp prepare_pan_after_y
+.endif
+
+; A = camera X high byte (page). Set pan_tile_x/pan_tile_x_hi to its first tile column.
+; Preserves Y.
+pan_set_tile_x:
+    jsr pan_page_tile
+    sta pan_tile_x
+    stx pan_tile_x_hi
+    rts
+
+; A = page. Return its first tile column: low byte in A, bit 8 in X. Preserves Y.
+pan_page_tile:
+    pha
+    lsr a
+    lsr a
+    lsr a
+    tax
+    pla
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    rts
+
 upload_pan:
+.ifdef REVG_STAGE1
+    lda revg_bg_active
+    beq :+
+    jmp revg_upload
+:
+.endif
     lda pan_need_row
     bmi :+
     jsr upload_pan_row
@@ -345,9 +429,11 @@ pan_y_done:
 ; A = world tile row. Return its start address and row within its
 ; physical nametable. Nametable 0 is $2000 and nametable 1 is $2800.
 pan_address_for_row:
+@wrap60:
     cmp #pan_page_rows*2
     bcc :+
     sbc #pan_page_rows*2
+    bcs @wrap60
 :
     ldy #$20
     cmp #pan_page_rows
@@ -372,6 +458,14 @@ pan_address_for_row:
     rts
 
 prepare_pan_row:
+.ifdef REVG_STAGE1
+    lda revg_bg_active
+    cmp #4
+    bcc :+
+    ldx #4
+    jmp call_bank50_bg
+:
+.endif
     lda pan_need_row
     jsr pan_address_for_row
     lda pan_addr_hi
@@ -426,26 +520,61 @@ pan_store_attr:
     sta pan_data_y
     lda pan_tile_x
     sta pan_data_x
+    lda pan_tile_x_hi
+    sta pan_data_x_hi
     lda pan_x
     and #7
     beq :+
-    inc pan_data_x       ; At fine X > 0 only the left clipped tile is hidden.
+    jsr pan_next_data_x  ; At fine X > 0 only the left clipped tile is hidden.
 :
-    ldx #32
-pan_row_data:
-    jsr pan_tile
-    pha
+    ; Fill the 32-column ring in two runs, from the first column to 31 and then
+    ; from 0, so X is the buffer index without masking. pan_tile preserves X.
+    ; Restarts redraw the whole screen this way during forced blank, and must
+    ; still reach enable_terrain inside the same vertical blank.
     lda pan_data_x
     and #31
-    tay
-    pla
-    sta pan_row_tiles,y
+    sta pan_row_start
+    tax
+pan_row_to_end:
+    jsr pan_tile
+    sta pan_row_tiles,x
     inc pan_data_x
-    dex
-    bne pan_row_data
+    bne :+
+    inc pan_data_x_hi
+:
+    inx
+    cpx #32
+    bne pan_row_to_end
+    ldx #0
+pan_row_from_start:
+    cpx pan_row_start
+    beq pan_row_done
+    jsr pan_tile
+    sta pan_row_tiles,x
+    inc pan_data_x
+    bne :+
+    inc pan_data_x_hi
+:
+    inx
+    bne pan_row_from_start
+pan_row_done:
+    rts
+
+pan_next_data_x:
+    inc pan_data_x
+    bne :+
+    inc pan_data_x_hi
+:
     rts
 
 prepare_pan_column:
+.ifdef REVG_STAGE1
+    lda revg_bg_active
+    beq :+
+    ldx #3
+    jmp call_bank50_bg
+:
+.endif
     lda pan_tile_y
     clc
     adc pan_top_rows
@@ -468,9 +597,7 @@ prepare_pan_column:
     lda pan_col_length
 :
     sta pan_col_split_count
-    lda pan_need_col
-    sta pan_data_x
-    ldx #0
+    ldx #0               ; prepare_pan set pan_data_x/pan_data_x_hi.
 :
     jsr pan_tile
     sta pan_col_tiles,x
@@ -504,23 +631,33 @@ pan_trial_tile:
 
 ; X is the buffer index; Y is scratch.
 pan_tile:
+    ; Compare the low byte first: it settles almost every tile in one test,
+    ; and the first screen must still be drawn within the same frames.
     lda pan_data_x
     cmp goal_tile_x
-    bne :+
+    bne pan_not_goal
+    lda pan_data_x_hi
+    cmp goal_tile_x_hi
+    bne pan_not_goal_reload
     lda pan_data_y
     sec
     sbc goal_flag_row
     beq pan_goal_flag
     cmp #1
-    bne :+
+    bne pan_not_goal_reload
     lda #(goal_pattern-glyphs)/16 + 1
     rts
 pan_goal_flag:
     lda #(goal_pattern-glyphs)/16
     rts
-:
+pan_not_goal_reload:
+    lda pan_data_x
+pan_not_goal:
     cmp z:checkpoint_tile_x
-    bne :+
+    bne pan_map_tile
+    lda pan_data_x_hi
+    cmp checkpoint_tile_x_hi
+    bne pan_map_tile_reload
 .ifdef NES_AREA_TRIAL
     cmp_trial_bank
     bcs @legacy_checkpoint
@@ -532,18 +669,20 @@ pan_goal_flag:
     sbc #1
     cmp pan_data_y
     beq @checkpoint
-    bne :+
+    bne pan_map_tile_reload
 @legacy_checkpoint:
 .endif
     ldy pan_data_y
     cpy #23
-    bne :+
+    bne pan_map_tile_reload
 .ifdef NES_AREA_TRIAL
 @checkpoint:
 .endif
     lda #(checkpoint_pattern-glyphs)/16
     rts
-:
+pan_map_tile_reload:
+    lda pan_data_x
+pan_map_tile:
 .ifdef NES_AREA_TRIAL
     cmp_trial_bank
     bcc pan_trial_tile
@@ -563,10 +702,14 @@ pan_goal_flag:
     lda pan_data_y
     lsr a
     tay
-    lda pan_data_x
+    lda pan_data_x_hi    ; Metatile column = 9-bit tile column / 2.
     lsr a
+    lda pan_data_x
+    ror a
     jsr read_map_cell
-    beq pan_sky
+    bne :+
+    jmp pan_sky
+:
 .if PRG_ROM_UNITS = 32
     cmp #mt_cross
     bcs @pan_arc_deco
@@ -612,6 +755,16 @@ pan_goal_flag:
     lda #$48
     bne @pan_arc_quad
 @pan_arc_deco:
+    ; Real-map metatiles reuse the grass, dirt and tombstone art.
+    cmp #mt_floor
+    bcc @pan_deco_range
+    beq @pan_arc_grass
+    cmp #mt_dirt
+    beq @pan_arc_dirt
+    cmp #mt_floor_top
+    bcs @pan_arc_grass
+    lda #mt_tomb_bg
+@pan_deco_range:
     ; mt_cross(7)..mt_castle(14) -> base tile $4C, $50, ..., $68
     sec
     sbc #4
@@ -690,6 +843,15 @@ upload_pan_row:
 :
     lda pan_row_tiles,x
     sta $2007
+    lda pan_row_tiles+1,x
+    sta $2007
+    lda pan_row_tiles+2,x
+    sta $2007
+    lda pan_row_tiles+3,x
+    sta $2007
+    inx
+    inx
+    inx
     inx
     cpx #32
     bne :-
@@ -697,6 +859,20 @@ upload_pan_row:
     sta $2006
     lda pan_attr_addr
     sta $2006
+.ifdef REVG_STAGE1
+    lda revg_bg_active
+    cmp #4
+    bcc @legacy_row_attr
+    ldx #0
+:
+    lda revg2_row_attr,x
+    sta $2007
+    inx
+    cpx #8
+    bne :-
+    rts
+@legacy_row_attr:
+.endif
     lda pan_attr_value
     ldx #8
 :
@@ -722,17 +898,31 @@ upload_pan_column:
     bne :-
     cpx pan_col_length
     beq pan_column_done
-    lda pan_col_split_hi
-    sta $2006
+    ldy pan_col_split_hi
+    sty $2006
     lda pan_col_addr
     and #31
+    cpy #$20
+    bne @col_wrap_lo
+    ldy pan_ctrl
+    beq @col_wrap_lo
+    ; Never overwrite fixed HUD rows 0..3 ($2000..$207F) when column wraps into nametable $2000.
+    ora #$80                    ; row 4 ($2080 | col)
     sta $2006
-:
+    txa
+    adc #(hud_rows - 1)         ; C=1 guaranteed by cpy #$20 falling through
+    tax
+    cpx pan_col_length
+    bcc @col_wrap_loop
+    rts
+@col_wrap_lo:
+    sta $2006
+@col_wrap_loop:
     lda pan_col_tiles,x
     sta $2007
     inx
     cpx pan_col_length
-    bne :-
+    bne @col_wrap_loop
 pan_column_done:
     rts
 
@@ -749,6 +939,6 @@ apply_pan:
     rts
 
 .segment "RODATA"
-pan_page_tiles: .byte 0, 30, 60
+pan_page_tiles: .byte 0, 30, 60, 90, 120, 150
 pan_row_offset: .byte 30, 0
 pan_col_offset: .byte 32, 1

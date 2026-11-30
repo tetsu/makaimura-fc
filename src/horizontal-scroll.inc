@@ -27,8 +27,16 @@ toggle_scene:
     beq show_sound_screen
     cmp #stage_view_scene
     beq show_sound_screen
+    cmp #option_scene
+    beq show_title_screen_entry
     cmp #sound_test_scene
+    bne :+
+    lda opt_return_to
     beq show_sound_screen
+    lda #0
+    sta opt_return_to
+    jmp show_option_screen_blanked
+:
     cmp #sprite_view_scene
     beq show_sound_screen
     ldx arcade_mode
@@ -53,6 +61,11 @@ blank_display:
     sta $2001
     sta $2000
     sta render_pending
+.ifdef REVG_STAGE1
+    sta revg_bg_active
+    sta fe_map_active
+    sta fe_end_active
+.endif
     lda #$80
     sta $e000           ; Restore left/right nametables for the other scenes.
     jmp stop_shot_sound
@@ -70,6 +83,13 @@ show_sound_screen:
     sta channel
     sta phrase
     sta frames
+.ifdef REVG_STAGE1
+    sta game_paused
+    sta demo_active
+    sta demo_finish
+    sta death_timer
+    sta death_timer+1
+.endif
     lda #1
     jsr select_bank1
     lda #2
@@ -84,16 +104,52 @@ enable_static_screen:
     sta $2000
     rts
 
+.ifdef REVG_STAGE1
+; Enable Makai Map with fixed top HUD/text (rows 0..15), scrolling bottom panorama
+; (rows 16..27 via VRC7a scanline IRQ at scanline 127), and 8x16 Arthur pin sprite.
+enable_map_screen:
+    bit $2002
+    jsr restore_hud_view        ; $2000 = $A0 (8x16 sprites + NMI), $2005 = 0, 0
+    lda #0
+    sta terrain_frame
+    cli                         ; Enable VRC7a raster split IRQ
+:
+    lda terrain_frame
+    beq :-
+    lda #0
+    sta terrain_frame
+    lda #$1e                    ; Enable BG + sprites
+    sta $2001
+    rts
+.endif
+
 enable_terrain:
+    lda scene
+    cmp #2
+    beq enable_hud_terrain
+    cmp #4
+    beq enable_hud_terrain
     jsr enable_screen
     lda #0
     sta terrain_frame
-    jsr apply_camera
+    jmp apply_camera
+enable_hud_terrain:
+    ; The NMI starts the HUD split ($F000) at the top of each frame. Waiting on $2002
+    ; clears the vertical blank flag before the NMI is on, so that frame had no NMI and
+    ; showed no split. Turn the NMI on first and show the screen from inside its vertical
+    ; blank, so the first frame already has the split.
+    bit $2002
+    jsr apply_camera    ; The split position, the HUD view and the NMI on.
+    lda #0
+    sta terrain_frame
+:
+    lda terrain_frame
+    beq :-
+    lda #0
+    sta terrain_frame
     lda scene
     cmp #2
     beq enable_hud_sprites
-    cmp #4
-    bne terrain_enabled
     lda #$18            ; Match the clipped left edge of the two-axis camera.
     jmp enable_terrain_sprites
 enable_hud_sprites:
@@ -432,6 +488,10 @@ wait_terrain_frame:
 ; Publish only after preparing all VRAM and OAM data. Main keeps the
 ; buffers intact until the NMI acknowledges the entire transfer.
 submit_frame:
+.if PRG_ROM_UNITS = 32
+    lda #0
+    sta in_play_step
+.endif
     lda #1
     sta render_pending
 :
@@ -444,17 +504,42 @@ terrain_nmi:
     pha
     lda scene
     cmp #2
-    beq :+
+    beq @arm_irq
     cmp #4
-    bne :++
-:
+    beq @arm_irq
+.ifdef REVG_STAGE1
+    lda fe_map_active
+    beq @no_irq
+    ; Delay 12 cycles (+36 PPU dots) so hud_irq's final $2006 write lands cleanly in
+    ; scanline 127 HBlank (dots ~280..295), well past dot 256 (Y++) and before dot 320.
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+.else
+    bne @no_irq
+.endif
+@arm_irq:
     lda #2              ; One IRQ in scanline mode, then disable on ack.
     sta $f000
-:
+@no_irq:
     inc terrain_frame
     lda render_pending
     bne nmi_commit
     ; A repeated frame still needs the fixed HUD view above the raster split.
+.ifdef REVG_STAGE1
+    lda fe_map_active
+    beq @chk_play_hud
+    lda #0
+    sta $2003
+    lda #>sprites
+    sta $4014           ; Upload blinking Arthur pin OAM sprite during VBlank
+    jsr restore_hud_view
+    jmp nmi_done
+@chk_play_hud:
+.endif
     lda scene
     cmp #2
     beq nmi_keep_hud
@@ -462,6 +547,19 @@ terrain_nmi:
     bne nmi_done
 nmi_keep_hud:
     jsr restore_hud_view
+.if PRG_ROM_UNITS = 32
+    lda in_play_step
+    beq nmi_done
+    txa
+    pha
+    tya
+    pha
+    jsr nmi_audio_tick
+    pla
+    tay
+    pla
+    tax
+.endif
     jmp nmi_done
 nmi_commit:
     txa

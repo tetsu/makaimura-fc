@@ -57,6 +57,8 @@ emu.addEventCallback(function()
         step = "approach"
         return
     end
+    -- The split is back from the first frame after the reset (enable_terrain waits for
+    -- the NMI that starts it).
     check(cameraY, "missing playfield scroll")
     local feet = playerY + 17 + cameraY
     local lift = liftY + 1 + cameraY

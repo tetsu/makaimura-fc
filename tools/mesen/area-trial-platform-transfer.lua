@@ -58,6 +58,8 @@ emu.addEventCallback(function()
         return
     end
 
+    -- The split is back from the first frame after the reset (enable_terrain waits for
+    -- the NMI that starts it).
     check(cameraY, "missing playfield scroll")
     check(emu.read(0x240, cpu) == shuttleY and emu.read(0x243, cpu) == shuttleX - 8
         and emu.read(0x248, cpu) == liftY and emu.read(0x24b, cpu) == liftX - 8
