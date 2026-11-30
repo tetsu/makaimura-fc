@@ -532,6 +532,7 @@ snd_update_fm_bgm:
     ldy snd_tmp0
     cpy #$63
     beq @fm_patch
+    jsr snd_balance_fm_accompaniment
     sta snd_fm_inst,x
     jsr @fm_owned
     bcc :+
@@ -607,6 +608,32 @@ snd_update_fm_bgm:
     tya
     ldy snd_tmp1
     jmp fm_write
+
+; Bring up the organ and brass accompaniment on the looping gameplay tracks.
+; Keep at least four attenuation steps on voices that receive the boost.
+snd_balance_fm_accompaniment:
+    cmp #$70
+    bcc @done
+    cmp #$90
+    bcs @done
+    ldy snd_song_id
+    cpy #snd_song_stage
+    beq @accompaniment
+    cpy #snd_song_boss
+    beq @accompaniment
+    cpy #snd_song_stage3
+    beq @accompaniment
+    cpy #snd_song_stage5
+    bne @done
+@accompaniment:
+    sta snd_tmp1
+    and #$0f
+    cmp #7
+    lda snd_tmp1
+    bcc @done
+    sbc #3
+@done:
+    rts
 
 ; ---------------------------------------------------------------------------
 ; Sound effect tables (in BANK8), from the effect list in the sound effect engine.
