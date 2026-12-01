@@ -544,6 +544,12 @@ def main():
                             patch[7],
                         ])
                         volume = max(0, volume - 1)
+                    if name in ("stage", "boss", "stage3", "stage5") and voice in (6, 29):
+                        # The arcade lead has strong sidebands between its harmonics.
+                        # A 3:2 modulator ratio adds these on the VRC7. Moderate
+                        # feedback keeps the note clear at the existing volume setting.
+                        mod_flags = (patch[0] & 0xF0) | 3
+                        patch = bytes((mod_flags, patch[1], 14, 3)) + patch[4:]
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
