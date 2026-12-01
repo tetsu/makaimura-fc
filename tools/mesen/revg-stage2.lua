@@ -14,8 +14,11 @@ local AP_ARMOR = 0x6011
 local KEY_COLLECTED = 0x60ab
 local PLAYER_Y_HI = 0x60ac
 local OB_KIND = 0x699b
+local OB_STATE = 0x69af
 local OB_XL = 0x6a27
 local OB_XH = 0x6a3b
+local OB_YL = 0x6a63
+local OB_YH = 0x6a77
 local OB_HP = 0x6b67
 local S2_BOSS_REM = 0x6c66
 local SND_SONG_ID = 0x7800
@@ -30,6 +33,7 @@ local phaseFrame = 0
 local sawDevil, sawFlyer, sawBigMan, sawTwoUnicorns, sawOneRem, sawZeroRem, sawKey, sawClearSong =
     false, false, false, false, false, false, false, false
 local initAttrCol0 = {}
+local flyerSlot, flyerWindowX, flyerWindowY, flyerDropFrame
 
 local function read(addr) return emu.read(addr, emu.memType.nesMemory) end
 local function readWord(addr) return read(addr) + 256 * read(addr + 1) end
@@ -185,9 +189,38 @@ emu.addEventCallback(function()
         end
     elseif phase == "s2_flyer" then
         write(AP_ARMOR, 2)
-        if countKind(OK_FLYER) > 0 then sawFlyer = true end
+        write(0x6012, 20)
+        if not flyerSlot then
+            for slot = 0, 19 do
+                if read(OB_KIND + slot) == OK_FLYER and read(OB_STATE + slot) == 1 then
+                    flyerSlot = slot
+                    flyerWindowX = read(OB_XL + slot) + 256 * read(OB_XH + slot)
+                    flyerWindowY = read(OB_YL + slot) + 256 * read(OB_YH + slot)
+                    break
+                end
+            end
+        end
+        if flyerSlot then
+            if not check(read(OB_KIND + flyerSlot) == OK_FLYER, "Purple Flyer vanished before its drop") then return end
+            local state = read(OB_STATE + flyerSlot)
+            if state == 1 then
+                -- Arthur stands directly below the window as the enemy picks its route.
+                write(PLAYER_X, flyerWindowX & 255); write(PLAYER_X + 1, flyerWindowX >> 8)
+                write(PLAYER_FEET, 432 & 255); write(PLAYER_Y_HI, 432 >> 8)
+            elseif state == 2 then
+                flyerDropFrame = flyerDropFrame or frame
+                local x = read(OB_XL + flyerSlot) + 256 * read(OB_XH + flyerSlot)
+                if not check(x == flyerWindowX, "Purple Flyer should drop straight toward Arthur below its window") then return end
+                if frame == flyerDropFrame + 12 then
+                    local y = read(OB_YL + flyerSlot) + 256 * read(OB_YH + flyerSlot)
+                    if not check(flyerWindowY - y >= 20 and flyerWindowY - y <= 21,
+                        "Purple Flyer should drop about 1.71 px per update") then return end
+                    sawFlyer = true
+                end
+            end
+        end
         if sawFlyer or frame > phaseFrame + 360 then
-            if not check(sawFlyer, "Purple Flyer ($04) should spawn on page 4") then return end
+            if not check(sawFlyer, "Purple Flyer should finish its straight-drop check on page 4") then return end
             -- Advance to page 6 (X=1664, Big Man $0A)
             write(CAMERA_X, 0); write(CAMERA_X + 1, 6)
             write(PLAYER_X, 1620 & 255); write(PLAYER_X + 1, 1620 >> 8)

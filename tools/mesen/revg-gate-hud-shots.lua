@@ -1,7 +1,7 @@
 -- Regression test for:
 --   1. Authentic arcade Revision G HUD font (gg1.bin 2-color drop shadow) & PLAYER 1 / TOP SCORE / TIME layout
 --   2. Arcade 2-step double-door horizontal gate-opening animation ($75B8 half -> 50F -> $75C5 open) on Stage 1 & Stage 2
---   3. Arcade-accurate enemy projectile sprites (Stage 2 Petit Devil rf_FCE7, Big Man horizontal rf_FCF2/rf_FCFA)
+--   3. Stage 2 Petit Devil's horizontal window exit and Big Man's horizontal projectile sprites.
 local SCENE = 0x07
 local CAMPAIGN_STAGE = 0x14
 local CAMERA_X = 0x25
@@ -22,7 +22,6 @@ local OB_YL = 0x6a63
 local OB_YH = 0x6a77
 local OB_CUR_L = 0x6adb
 local OB_CUR_H = 0x6aef
-local OB_AUX2 = 0x6bcb
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
 local OK_DEVIL, OK_BIGMAN, OK_SHOT = 1, 3, 9
@@ -39,7 +38,8 @@ local phaseFrame = 0
 local input = {}
 local sawS1Closed, sawS1Half, sawS1Open = false, false, false
 local sawS2Closed, sawS2Half, sawS2Open = false, false, false
-local sawDevilShot, sawBigManHShot = false, false
+local devilSlot, devilWindowX, devilWindowY, devilFlightFrame
+local sawBigManHShot = false
 
 local function read(addr) return emu.read(addr, emu.memType.nesMemory) end
 local function readWord(addr) return read(addr) + 256 * read(addr + 1) end
@@ -255,35 +255,42 @@ emu.addEventCallback(function()
         if frame < phaseFrame + 40 then
             input = {right = true}
         end
-        -- Once a Petit Devil is in swoop state (state==2), align Arthur horizontally (dy=0, dx=80) to trigger its arcade $08 shot!
         for i = 0, 19 do
-            if read(OB_KIND + i) == OK_DEVIL and read(OB_STATE + i) == 2 and read(OB_AUX2 + i) == 0 then
-                local dx_obj = read(OB_XL + i) + 256 * read(OB_XH + i)
-                local dy_obj = read(OB_YL + i) + 256 * read(OB_YH + i)
-                -- Convert arcade local Y to FC feet Y for 2-page stage (480 - arcade_y)
-                local fc_y = 480 - dy_obj
-                if fc_y > 80 and fc_y < 440 then
-                    local px = dx_obj - 70
-                    if px < 64 then px = dx_obj + 70 end
-                    write(PLAYER_X, px & 255); write(PLAYER_X + 1, px >> 8)
-                    write(PLAYER_FEET, fc_y & 255); write(PLAYER_Y_HI, fc_y >> 8)
-                end
+            if not devilSlot and read(OB_KIND + i) == OK_DEVIL and read(OB_STATE + i) == 1 then
+                devilSlot = i
+                devilWindowX = read(OB_XL + i) + 256 * read(OB_XH + i)
+                devilWindowY = read(OB_YL + i) + 256 * read(OB_YH + i)
             end
             if read(OB_KIND + i) == OK_SHOT then
                 local fid = read(OB_CUR_L + i) + 256 * read(OB_CUR_H + i)
-                if fid == RF_FCE7 then
-                    sawDevilShot = true
-                    saveShot("verify_s2_devil_shot.png")
+                if not check(fid ~= RF_FCE7, "Stage 2 window Devil should not throw a fireball") then return end
+            end
+        end
+        if devilSlot and not devilFlightFrame then
+            local state = read(OB_STATE + devilSlot)
+            if read(OB_KIND + devilSlot) ~= OK_DEVIL then
+                devilSlot = nil
+            elseif state == 1 or state == 2 then
+                local y = read(OB_YL + devilSlot) + 256 * read(OB_YH + devilSlot)
+                if not check(y == devilWindowY, "Petit Devil changed height during its window exit") then return end
+                if state == 2 then
+                    local x = read(OB_XL + devilSlot) + 256 * read(OB_XH + devilSlot)
+                    local distance = math.abs(x - devilWindowX)
+                    if not check(distance >= 70 and distance <= 117,
+                        string.format("Petit Devil ended its window exit after %d px", distance)) then return end
+                    devilFlightFrame = frame
                 end
             end
         end
-        if sawDevilShot or frame > phaseFrame + 300 then
-            if not check(sawDevilShot, "Stage 2 Petit Devil did not fire authentic rf_FCE7 ($08) shot") then return end
+        if devilFlightFrame and frame >= devilFlightFrame + 48 then
             -- Scroll into Big Man arena (page 6, X=1664)
             write(PLAYER_X, 1620 & 255); write(PLAYER_X + 1, 1620 >> 8)
             write(PLAYER_FEET, 432 & 255); write(PLAYER_Y_HI, 432 >> 8)
             phaseFrame = frame
             phase = "s2_bigman_scroll"
+        elseif frame > phaseFrame + 320 then
+            check(false, "Petit Devil did not finish its window exit")
+            return
         end
     elseif phase == "s2_bigman_scroll" then
         write(AP_INVULN, 20)
@@ -363,7 +370,7 @@ emu.addEventCallback(function()
             if not check(ok, "Stage 2 gate Full-Open ($75C5) mismatch: " .. msg) then return end
             sawS2Open = true
             saveShot("verify_s2_gate_open.png")
-            print(string.format("PASS: HUD (gg1.bin + PLAYER 1/TOP SCORE/TIME), Stage 1 & 2 2-step gate opening, Stage 2 Petit Devil (rf_FCE7) & Big Man (rf_FCF2/FA) shots (frame %d)", frame))
+            print(string.format("PASS: HUD, Stage 1 & 2 gates, Petit Devil window exit, Big Man projectile sprites (frame %d)", frame))
             emu.stop(0)
         end
     end

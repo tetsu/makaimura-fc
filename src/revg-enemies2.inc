@@ -764,12 +764,10 @@ fire_shot:
     lda ob_yh,y
     sta ob_yh,x
     ; Select authentic arcade Revision G projectile sprite, spawn offset, and speed:
-    ;   Devil=$FCE7 (horiz 1.56 / down 2.0, Y-10), Plant=$FD7C (2.26, X-1 Y+5),
+    ;   Plant=$FD7C (2.26, X-1 Y+5),
     ;   Arremer=$FDD7 (2.26, Y+16), Unicorn=$FDAB/$FDB3 (3.0, Y+8),
     ;   BigMan=$FCF2/$FCFA (2.0, X+-16) / $FD02 (2.0 down, Y-8).
     lda ob_kind,y
-    cmp #ok_devil
-    beq @an_devil
     cmp #ok_plant
     beq @an_plant
     cmp #ok_arremer
@@ -815,17 +813,6 @@ fire_shot:
 :
     lda #<rf_FD02
     ldy #>rf_FD02
-    jmp @an_set
-@an_devil:
-    lda ob_yl,x
-    sec
-    sbc #10
-    sta ob_yl,x
-    bcs :+
-    dec ob_yh,x
-:
-    lda #<rf_FCE7
-    ldy #>rf_FCE7
     jmp @an_set
 @an_plant:
     lda ob_yl,x
@@ -884,18 +871,12 @@ fire_shot:
     lda ob_kind,y
     cmp #ok_unicorn
     beq @h_uni
-    cmp #ok_devil
-    beq @h_dev
     lda #0                      ; Big Man horizontal: +-2.0 px/F
     ldy #2
     bne @h_set
 @h_uni:
     lda #0                      ; Unicorn horizontal: +-3.0 px/F
     ldy #3
-    bne @h_set
-@h_dev:
-    lda #$90                    ; Petit Devil horizontal: +-1.56 px/F
-    ldy #1
 @h_set:
     jsr set_vx_dir
     jmp @done_se
@@ -1571,14 +1552,13 @@ hit_enemy:
 ; --- Enemy AI 1: Petit Devil ($02, var 0) ---------------------------------------------
 ; Arcade $A7D7-$AD10:
 ;   - Picks a visible tower window (2D X & Y) from 26-window table ($ADF3).
-;   - State 1: 31F invuln emerge at 0.06 px/F ($00.$10).
-;   - State 2: 3 alternating fast (1.65 px/F, 80..111F) / slow (0.38 px/F, 48..95F)
-;     16-direction curving cycles ($ABCD), Y >= 54 floor clamp (no velocity bounce),
-;     fires 1 shot (rf_FCE7) per swoop when aligned horizontally (|dy|<=16, |dx|>=50 -> 1.56 px/F)
-;     or directly above (|dx|<=5, dy>=60 -> 2.0 px/F straight down).
+;   - State 1: 80..111F horizontal exit, starting at 0.06 px/F and switching to 1.40
+;     px/F after 31F. It can be hit after the speed change.
+;   - State 2: 3 slow/fast curving passes, picking a path at each speed change.
+;     The tower variant has no fireball. Clamp Y to 54 without bouncing.
 ;   - State 3 ($0103): Fly off horizontally at 1.65 px/F until offscreen.
-; Fields: ob_aux = cycles left (3..1), ob_aux2 = shot fired this cycle (0/1),
-;         ob_step = current 16-dir (0..15), ob_by_l = phase (0=fast, 1=slow).
+; ob_aux = passes left, ob_aux2 = turn increment, ob_step = heading,
+; ob_by_l = speed phase (0 fast, 1 slow), ob_by_h = target heading.
 u_devil:
     lda ob_state,x
     beq :+
@@ -1632,14 +1612,18 @@ u_devil:
     jsr face_player
     lda #1
     sta ob_state,x
-    lda #31                     ; 31F emerge invulnerable
+    lda #31
+    sta ob_t1,x
+    jsr rng
+    and #31
+    clc
+    adc #80
     sta ob_t0,x
-    lda #3                      ; 3 fast/slow swoop cycles
+    lda #3
     sta ob_aux,x
-    lda #0
-    sta ob_aux2,x               ; hasn't fired shot yet
-    sta ob_by_l,x               ; phase 0 = fast glide
-    rts
+    lda #$10
+    ldy #0
+    jmp set_vx_dir
 @snext:
     lda s2_win_flip
     bne @sdec
@@ -1649,34 +1633,32 @@ u_devil:
     jmp free
 @sdec:
     dey
-    bpl @scan
+    bmi :+
+    jmp @scan
+:
     jmp free
 
 @dv_active:
     cmp #1
     bne @dv_swoop
-    ; State 1: 31F invulnerable emerge at 0.06 px/F ($00.$10)
-    dec ob_t0,x
+    lda ob_t1,x
+    beq @emerge_move
+    dec ob_t1,x
     bne @emerge_move
     lda #ofl_shootable | ofl_harmful
     sta ob_flags,x
+    lda #$65
+    ldy #1
+    jsr set_vx_dir
+@emerge_move:
+    jsr move
+    dec ob_t0,x
+    beq :+
+    jmp @dv_chk_off
+:
     lda #2
     sta ob_state,x
-    jsr rng
-    and #31
-    clc
-    adc #49                     ; 49..80F initial fast emerge glide
-    sta ob_t0,x
-    lda #0
-    sta ob_by_l,x
-    jsr dir_to_player16
-    sta ob_step,x
-    jmp @dv_load_vel
-@emerge_move:
-    lda #$10
-    ldy #0
-    jsr set_vx_dir
-    jmp move
+    jmp @dv_slow
 
 @dv_swoop:
     cmp #2
@@ -1695,109 +1677,123 @@ u_devil:
     lda #0
     sta ob_yf,x
 :
-    ; Arcade $ABCD: steer 16-direction heading 1 step toward Arthur every 8F
-    lda frames
-    and #7
-    bne @dv_no_steer
-    jsr dir_to_player16
-    sec
-    sbc ob_step,x
-    and #15
-    beq @dv_no_steer
-    cmp #8
-    bcc @dv_cw
-    lda ob_step,x
-    sec
-    sbc #1
-    and #15
-    sta ob_step,x
-    jmp @dv_upd_vel
-@dv_cw:
-    lda ob_step,x
-    clc
-    adc #1
-    and #15
-    sta ob_step,x
-@dv_upd_vel:
-    jsr @dv_load_vel
-@dv_no_steer:
-    ; Arcade $AC88-$AD10: Fire 1 shot (type $08: rf_FCE7) per swoop when aligned:
-    ;   horizontal: |dy| <= 16 & |dx| >= 50 -> 1.56 px/F
-    ;   straight down: dy >= 60 & |dx| <= 5 -> 2.0 px/F
-    lda ob_aux2,x
-    bne @dv_no_fire
-    jsr rel_player
-    lda #16
-    jsr abs_dy_le
-    bcc @dv_chk_dn
-    lda #49
-    jsr abs_dx_le
-    bcs @dv_chk_dn
-    jsr face_player
-    lda #1                      ; horizontal shot (rf_FCE7, 1.56 px/F)
-    jsr fire_shot
-    inc ob_aux2,x
-    jmp @dv_no_fire
-@dv_chk_dn:
-    lda oz_dy+1
-    bmi @dv_no_fire
-    bne @dv_chk_dx5
-    lda oz_dy
-    cmp #60
-    bcc @dv_no_fire
-@dv_chk_dx5:
-    lda #5
-    jsr abs_dx_le
-    bcc @dv_no_fire
-    lda #2                      ; straight down shot (rf_FCE7, 2.0 px/F)
-    jsr fire_shot
-    inc ob_aux2,x
-@dv_no_fire:
     dec ob_t0,x
-    bne @dv_chk_off
-    ; Alternate fast (phase 0) <-> slow (phase 1)
+    bne @dv_curve
     lda ob_by_l,x
-    bne @dv_slow_done
-    ; Fast finished -> enter slow curving (48..95F at 0.38 px/F)
+    bne @dv_fast
+    dec ob_aux,x
+    beq @dv_start_leave
+@dv_slow:
     lda #1
     sta ob_by_l,x
     jsr rng
-    and #31
+    and #$2f
     clc
     adc #48
-    sta ob_t0,x
-    jsr @dv_load_vel
-    jmp @dv_chk_off
-@dv_slow_done:
-    dec ob_aux,x
-    beq @dv_start_leave
-    ; Start next fast swoop (80..111F at 1.65 px/F) and allow another throw
+    bne @dv_pick_path
+@dv_fast:
     lda #0
     sta ob_by_l,x
-    sta ob_aux2,x
     jsr rng
     and #31
     clc
     adc #80
+@dv_pick_path:
     sta ob_t0,x
-    jsr dir_to_player16
+    jsr @dv_choose_curve
+    jmp @dv_chk_off
+@dv_curve:
+    lda ob_step,x
+    cmp ob_by_h,x
+    beq @dv_chk_off
+    dec ob_t1,x
+    bne @dv_chk_off
+    clc
+    adc ob_aux2,x
+    and #15
     sta ob_step,x
+    lda ob_t2,x
+    sta ob_t1,x
     jsr @dv_load_vel
     jmp @dv_chk_off
 @dv_start_leave:
     lda #3
     sta ob_state,x
-    lda #$a6
-    ldy #1
-    jsr set_vx_dir
+    lda #0
+    ldy ob_by_h,x
+    cpy #12
+    bcs :+
+    lda #8
+:
+    sta ob_step,x
+    jsr @dv_load_vel
+    jmp @dv_chk_off
 @dv_leave:
     jsr move
 @dv_chk_off:
-    jsr offscreen
-    bcc :+
+    jsr on_screen_xy
+    bcs :+
     jmp free
 :
     rts
+
+; Sample the player once per pass. The signed curve turns a step at a time
+; toward the chosen heading, with wider arcs at larger height separations.
+@dv_choose_curve:
+    jsr dir_to_player16
+    tay
+    lda oz_dy+1
+    bmi @dv_player_above
+    bne @dv_wide_curve
+    lda oz_dy
+    jmp @dv_interval
+@dv_player_above:
+    lda #10
+    sec
+    sbc oz_dy
+    sta oz_t0
+    lda #0
+    sbc oz_dy+1
+    bne @dv_wide_curve
+    lda oz_t0
+    jmp @dv_interval
+@dv_wide_curve:
+    lda #255
+@dv_interval:
+    lsr a
+    lsr a
+    bne @dv_near_check
+    ldy #8                      ; Same altitude: climb away from the player.
+    lda oz_dx+1
+    bmi :+
+    ldy #0
+:
+    lda #5
+@dv_near_check:
+    pha
+    lda #30
+    jsr abs_dx_le
+    pla
+    bcc @dv_store_curve
+    bit oz_dy+1
+    bmi @dv_store_curve
+    lda #10
+@dv_store_curve:
+    sta ob_t1,x
+    sta ob_t2,x
+    lda @dv_route,y
+    tay
+    lda @dv_start,y
+    sta ob_step,x
+    lda @dv_end,y
+    sta ob_by_h,x
+    lda @dv_turn,y
+    sta ob_aux2,x
+    jmp @dv_load_vel
+@dv_route: .byte 0,1,1,1,1,2,2,2,3,4,4,4,5,5,5,5
+@dv_start: .byte 15,4,4,9,12,12
+@dv_end:   .byte 13,14,10,11,10,14
+@dv_turn:  .byte $ff,$ff,1,1,$ff,1
 
 ; Load velocity from 16-dir table (16=v165 if ob_by_l==0, 32=v038 if ob_by_l==1) + update facing
 @dv_load_vel:
@@ -1824,11 +1820,12 @@ u_devil:
 ; Arcade $B0BF-$B510:
 ;   - 3,600F (14*256+16) active timer -> transforms into Red Arremer ($05).
 ;   - State 1: 31F invuln emerge from building window.
-;   - State 2: 6-stage accelerating descent (0.19..1.97 px/F X, -1.71 px/F Y) until floor.
+;   - State 2: Drop straight above Arthur, or accelerate sideways with faster steps
+;     for a more distant target. The starting height sets the acceleration period.
 ;   - State 3: Walk on floor at 1.43 px/F for {120,160,60,16}F; dodges nearby player shots ($B4AA).
 ;   - State 4: 32F sine-arc leap (+32 or +48 px) at 1.43 px/F -> State 5.
 ;   - State 5: Level flight at 1.43 px/F for {60,90,120,180}F; dives on nearby shot -> State 6.
-;   - State 6: Sine descent (16F gentle -1.0 px/F -> -2.0 px/F fall) until floor -> State 3.
+;   - State 6: Reverse the rise curve for 32F, then fall at -2.0 px/F until floor.
 u_flyer:
     lda ob_state,x
     bne @fl_not0
@@ -1836,6 +1833,22 @@ u_flyer:
     ldy #>rf_B19E
     jsr set_anim
     jsr face_player
+    lda oz_dy+1
+    bmi @fl_min_delay
+    beq @fl_small_height
+    lda #255
+    bne @fl_shift_delay
+@fl_small_height:
+    lda oz_dy
+@fl_shift_delay:
+    lsr a
+    lsr a
+    lsr a
+    bne @fl_set_delay
+@fl_min_delay:
+    lda #1
+@fl_set_delay:
+    sta ob_t1,x
     lda #1
     sta ob_state,x
     lda #31                     ; 31F emerge invuln
@@ -1875,35 +1888,43 @@ u_flyer:
     jsr face_player
     lda #0
     sta ob_step,x               ; descent stage 0..5
-    lda #6
+    lda ob_t1,x
     sta ob_t0,x
-    lda #$49
-    sta ob_vyf,x
-    lda #$fe                    ; -1.71 px/F descent
-    sta ob_vyi,x
-    jsr @fl_set_desc_vx
+    lda #10
+    jsr abs_dx_le
+    bcs @fl_direct_drop
+    lda #64
+    jsr abs_dx_le
+    lda #0
+    bcs @fl_save_drop
+    lda #6
+    bne @fl_save_drop
+@fl_direct_drop:
+    lda #12
+@fl_save_drop:
+    sta ob_t2,x
+    jmp @fl_set_desc_vx
 @fl_ret:
     rts
 
 @fl_not1:
     cmp #2
     bne @fl_not2
-    ; State 2: 6-stage accelerating descent until ground
-    dec ob_t0,x
-    bne @fl_desc_mv
-    lda #6
-    sta ob_t0,x
-    lda ob_step,x
-    cmp #5
-    bcs @fl_desc_mv
-    inc ob_step,x
-    jsr @fl_set_desc_vx
-@fl_desc_mv:
     jsr move
     jsr on_ground
-    bcs :+
+    bcs @fl_land
+    lda ob_step,x
+    cmp #5
+    bcs @fl_desc_off
+    dec ob_t0,x
+    bne @fl_desc_off
+    inc ob_step,x
+    lda ob_t1,x
+    sta ob_t0,x
+    jsr @fl_set_desc_vx
+@fl_desc_off:
     jmp @fl_chk_off
-:
+@fl_land:
     jsr snap_ground
 @fl_enter_walk:
     lda #3
@@ -1948,7 +1969,7 @@ u_flyer:
     sta ob_step,x               ; 0..31 sine step
     jsr rng
     and #1                      ; 0 = 32 px leap, 1 = 48 px leap
-    sta ob_t0,x
+    sta ob_t2,x
     rts
 
 @fl_not3:
@@ -1957,36 +1978,15 @@ u_flyer:
     ; State 4: 32F sine-arc leap (+32 or +48 px) at 1.43 px/F
     jsr @fl_set_143_vx
     jsr move
-    lda ob_step,x
-    lsr a                       ; 0..15 rising quarter-wave
-    tay
-    lda s2_half_sine,y          ; 0..126
-    lsr a
-    lsr a                       ; 0..31 (32 px)
-    sta oz_t0
-    lda ob_t0,x
-    beq :+
-    lda oz_t0
-    lsr a
-    clc
-    adc oz_t0                   ; 0..46 (48 px)
-    sta oz_t0
-:
-    lda ob_by_l,x
-    clc
-    adc oz_t0
-    sta ob_yl,x
-    lda ob_by_h,x
-    adc #0
-    sta ob_yh,x
     inc ob_step,x
+    lda ob_step,x
+    jsr @fl_set_arc_y
     lda ob_step,x
     cmp #32
     bcc @fl_chk_off
-    ; Enter State 5: Level flight for {60, 90, 120, 180}F
+    ; Enter State 5 without changing the flight direction.
     lda #5
     sta ob_state,x
-    jsr face_player
     jsr rng
     and #3
     tay
@@ -2010,26 +2010,24 @@ u_flyer:
     sta ob_state,x
     lda #0
     sta ob_step,x
-    lda #$ff                    ; gentle -1.0 px/F start
-    sta ob_vyi,x
-    lda #0
-    sta ob_vyf,x
     rts
 
 @fl_desc2:
-    ; State 6: Sine descent (16F at -1.0 px/F -> -2.0 px/F fall) until floor
     lda ob_step,x
-    cmp #16
+    cmp #32
     bcs @fl_d2_fast
+    jsr move
     inc ob_step,x
-    bne @fl_d2_mv
+    lda #32
+    sec
+    sbc ob_step,x
+    jsr @fl_set_arc_y
+    jmp @fl_d2_ground
 @fl_d2_fast:
     lda #$fe                    ; -2.0 px/F
     sta ob_vyi,x
-    lda #0
-    sta ob_vyf,x
-@fl_d2_mv:
     jsr move
+@fl_d2_ground:
     jsr on_ground
     bcc @fl_chk_off
     jsr snap_ground
@@ -2048,7 +2046,13 @@ u_flyer:
     jmp set_vx_dir
 
 @fl_set_desc_vx:
-    ldy ob_step,x
+    lda ob_t2,x
+    cmp #12
+    beq :+
+    clc
+    adc ob_step,x
+:
+    tay
     lda @fl_desc_xf,y
     pha
     lda @fl_desc_xi,y
@@ -2061,8 +2065,31 @@ u_flyer:
     sta ob_vyi,x
     rts
 
-@fl_desc_xi: .byte $00, $00, $00, $01, $01, $01
-@fl_desc_xf: .byte $30, $80, $E0, $40, $A0, $F8
+; A = progress along the rising quarter-wave (0..32). Scale to 32 or 48 px.
+@fl_set_arc_y:
+    lsr a
+    tay
+    lda s2_half_sine,y
+    ldy ob_t2,x
+    beq :+
+    sta oz_t0
+    lsr a
+    clc
+    adc oz_t0
+:
+    lsr a
+    lsr a
+    clc
+    adc ob_by_l,x
+    sta ob_yl,x
+    lda ob_by_h,x
+    adc #0
+    sta ob_yh,x
+    rts
+
+; Near, far, and directly below the window.
+@fl_desc_xi: .byte $00,$00,$00,$00,$01,$01, $00,$00,$00,$01,$01,$01, $00
+@fl_desc_xf: .byte $30,$50,$78,$C0,$98,$E0, $48,$60,$C0,$B0,$E0,$F8, $00
 @fl_walk_tbl: .byte 120, 160, 60, 16
 @fl_fly_tbl:  .byte 60, 90, 120, 180
 
