@@ -2936,11 +2936,16 @@ oz_arremer:
 ; --- walking ($0100) and its checks ---
 oz_arremer_walking:
     lda ob_flash,x
-    bne :+                      ; hit: no move for the hit pose
-    jsr ob_move
+    beq :+
+    rts
+:
+    jsr oz_arremer_threat
+    bcc :+
+    jmp oz_arremer_start_dodge
 :
     jsr oz_face_player_keep
     jsr oz_arremer_speed
+    jsr ob_move
     ; Fire (+$06).
     dec ob_t0,x
     bne :+
@@ -2983,11 +2988,6 @@ oz_arremer_walking:
     dec ob_by_h,x
     bne :+
     jmp oz_arremer_start_power
-:
-    ; Dodge: a shot coming at it on the player's side.
-    jsr oz_arremer_threat
-    bcc :+
-    jmp oz_arremer_start_dodge
 :
     ; Distance: outside 48-112 px.
     jsr oz_rel_player
@@ -3081,6 +3081,10 @@ oz_arremer_threat_at:
     sta oz_t1
     eor oz_dx+1
     bmi @next                   ; the other side
+    lda ps_vx,y
+    beq @next
+    eor oz_t1
+    bpl @next                   ; moving away from the enemy
     lda oz_t1
     bpl :+
     lda oz_t0
@@ -3315,14 +3319,20 @@ oz_arremer_start_distance:
     jmp oz_arremer_walk_anim
 
 oz_arremer_distance:
+    lda ob_flash,x
+    bne @out
+    jsr oz_arremer_threat
+    bcc :+
+    jmp oz_arremer_start_dodge
+:
     jsr ob_move
     dec ob_t2,x
-    bne :+
+    bne @out
     jmp oz_arremer_walk
-:
+@out:
     rts
 
-; --- dodging ($0105): up for 21 frames, up to 64 floating, then down ---
+; --- Dodge, then dive back at a nearby player below. ---
 oz_arremer_start_dodge:
     lda #7
     sta ob_state,x
@@ -3341,23 +3351,32 @@ oz_arremer_start_dodge:
 oz_arremer_dodge:
     jsr ob_move
     dec ob_t2,x
-    bne @out
+    bne @check_shot
     lda ob_step,x
-    bne @floating
+    bne @counter
     inc ob_step,x
     lda #64
     sta ob_t2,x
     jmp ob_stop
-@floating:
+@check_shot:
+    lda ob_step,x
+    beq @out
+    lda ob_by_l,x
+    jsr oz_arremer_threat_at     ; Wait while the incoming shot is still underneath.
+    bcs @out
+@counter:
+    jsr oz_rel_player
+    jsr oz_abs_d
+    cmp #113
+    bcs @land
+    lda oz_dy+1
+    bmi @land
+    cpy #17
+    bcc @land
+    jmp oz_arremer_start_rush
+@land:
     jmp oz_arremer_start_down
 @out:
-    lda ob_step,x
-    beq :+
-    lda ob_by_l,x
-    jsr oz_arremer_threat_at    ; floating: down once the shot has gone by
-    bcs :+
-    jmp oz_arremer_start_down
-:
     rts
 
 ; --- the rush ($0106) ---

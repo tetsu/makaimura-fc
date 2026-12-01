@@ -1,5 +1,6 @@
 -- Regression test for Revision G arcade-accurate enemy & boss AI across Stages 1-7:
 --   1. Stage 1 Unicorn left-charge does NOT abort on frame 1 (moves past Arthur)
+--      Stage 1 Red Arremer dodges incoming shots while backing away and dives after the dodge.
 --   2. Stage 2 Mansion Big Man: Charge (state=2) + horiz shot (rf_FCF2/FA), Downward Shoot
 --      (state=3) + rf_FD02, 6F Hit-Stun (state=4, rf_51B0), and never despawns offscreen
 --   3. Stage 5 Floor Skull: completes 2 bounces + 80-px sine-arc leap (ob_step==2; no landing freeze!)
@@ -20,10 +21,14 @@ local PLAYER_Y_HI = 0x60ac
 local AP_CAM_Y_LO = 0x60b0
 local AP_CAM_Y_HI = 0x60b1
 local AP_CLEAR_SEQ = 0x6102
+local PS_ACTIVE, PS_KIND, PS_X_LO, PS_X_HI = 0x6026, 0x6029, 0x602c, 0x602f
+local PS_Y, PS_VX, PS_Y_HI = 0x6032, 0x6035, 0x60b3
+local PS_X_FRAC, PS_START_LO, PS_START_HI = 0x60ef, 0x60f2, 0x60f5
 
 local OB_KIND = 0x699b
 local OB_STATE = 0x69af
 local OB_STEP = 0x69c3
+local OB_T2 = 0x69ff
 local OB_XL = 0x6a27
 local OB_XH = 0x6a3b
 local OB_YL = 0x6a63
@@ -48,6 +53,7 @@ local bmSlot, bmStartX = nil, nil
 local sawSkullLeap = false
 local sawS6UniHp10 = false
 local sawS6SatanV1Wake = false
+local arremerSlot, arremerDiveX, arremerDiveY
 
 local function read(addr) return emu.read(addr, emu.memType.nesMemory) end
 local function readWord(addr) return read(addr) + 256 * read(addr + 1) end
@@ -69,6 +75,14 @@ local function findKind(kind, wantVar)
         end
     end
     return nil
+end
+
+local function setLance(x, vx)
+    write(PS_ACTIVE, 1); write(PS_KIND, 0)
+    write(PS_X_LO, x & 255); write(PS_X_HI, x >> 8)
+    write(PS_START_LO, x & 255); write(PS_START_HI, x >> 8)
+    write(PS_X_FRAC, 0); write(PS_Y, 183); write(PS_Y_HI, 0)
+    write(PS_VX, vx & 255)
 end
 
 local function fastClear(targetStage, nextPhase)
@@ -96,13 +110,57 @@ emu.addEventCallback(function()
         end
     elseif phase == "s1_ready" then
         if scene == PLAY and readWord(PLAYER_X) == 96 and read(PLAYER_FEET) == 192 then
+            local x, camera = 1390, 1294
+            write(PLAYER_X, x & 255); write(PLAYER_X + 1, x >> 8)
+            write(CAMERA_X, camera & 255); write(CAMERA_X + 1, camera >> 8)
+            write(PAN_X, camera & 255); write(PAN_X + 1, camera >> 8)
+            phaseFrame = frame
+            phase = "s1_arremer_wake"
+        end
+    elseif phase == "s1_arremer_wake" then
+        write(AP_INVULN, 20)
+        if not check(frame - phaseFrame < 90, "Stage 1 Red Arremer did not wake") then return end
+        arremerSlot = findKind(6)
+        if arremerSlot and read(OB_STATE + arremerSlot) == 2 then
+            local x = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
+            setLance(x - 46, -4)
+            phase = "s1_arremer_outgoing"
+        end
+    elseif phase == "s1_arremer_outgoing" then
+        if not check(read(OB_STATE + arremerSlot) == 2, "a shot moving away should not trigger a dodge") then return end
+        local x = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
+        write(OB_STATE + arremerSlot, 6)
+        write(OB_T2 + arremerSlot, 18)
+        setLance(x - 46, 4)
+        phaseFrame = frame
+        phase = "s1_arremer_dodge"
+    elseif phase == "s1_arremer_dodge" then
+        write(AP_INVULN, 20)
+        if frame == phaseFrame + 1 then
+            if not check(read(OB_STATE + arremerSlot) == 7, "Red Arremer should dodge an incoming shot while spacing") then return end
+            write(PS_ACTIVE, 0)
+        elseif read(OB_STATE + arremerSlot) == 9 then
+            arremerDiveX = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
+            arremerDiveY = read(OB_YL + arremerSlot)
+            phaseFrame = frame
+            phase = "s1_arremer_counter"
+        elseif not check(frame - phaseFrame < 34, "Red Arremer did not counter after the dodge") then return end
+    elseif phase == "s1_arremer_counter" then
+        write(AP_INVULN, 20)
+        if frame == phaseFrame + 12 then
+            local x = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
+            local y = read(OB_YL + arremerSlot)
+            if not check(read(OB_STATE + arremerSlot) == 9 and x < arremerDiveX and y < arremerDiveY,
+                "Red Arremer should dive toward Arthur after dodging") then return end
+        elseif read(OB_STATE + arremerSlot) == 2 then
+            if not check(read(OB_HP + arremerSlot) == 2, "Red Arremer should retain its three-hit HP") then return end
             -- Warp to Stage 1 Unicorn boss arena (X=3360, page 13)
             write(PLAYER_X, 3360 & 255); write(PLAYER_X + 1, 3360 >> 8)
             write(CAMERA_X, 3328 & 255); write(CAMERA_X + 1, 3328 >> 8)
             write(PAN_X, 3328 & 255); write(PAN_X + 1, 3328 >> 8)
             phaseFrame = frame
             phase = "s1_uni"
-        end
+        elseif not check(frame - phaseFrame < 120, "Red Arremer did not land after its dive") then return end
 
     -- 1. Stage 1 Unicorn: force left-charge from 96 px right of Arthur and confirm it moves >= 24 px left!
     elseif phase == "s1_uni" then
@@ -324,7 +382,7 @@ emu.addEventCallback(function()
                 local hp = read(OB_HP + s1)
                 if not check(hp == 3, string.format("Stage 6 Satan var 1 early-wake should reset HP to 3 (4 HP), got %d", hp)) then return end
                 sawS6SatanV1Wake = true
-                print(string.format("PASS revg-enemy-ai (frame %d): S1UniChgL=%s S2BigMan(chg=%s,hshot=%s,stun=%s,down=%s,dshot=%s) S5SkullLeap=%s S6UniHP10=%s S6SatanV1Wake=%s",
+                print(string.format("PASS revg-enemy-ai (frame %d): S1ArremerDodgeCounter S1UniChgL=%s S2BigMan(chg=%s,hshot=%s,stun=%s,down=%s,dshot=%s) S5SkullLeap=%s S6UniHP10=%s S6SatanV1Wake=%s",
                     frame, tostring(sawS1UniChargeLeft), tostring(sawBmCharge), tostring(sawBmHShot),
                     tostring(sawBmStun), tostring(sawBmDown), tostring(sawBmDShot),
                     tostring(sawSkullLeap), tostring(sawS6UniHp10), tostring(sawS6SatanV1Wake)))
