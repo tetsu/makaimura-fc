@@ -84,6 +84,7 @@ snd_se_last_hi:     .res 3                  ; the last $4003/$4007 value
 snd_se_new_lo:      .res 1
 snd_lock:           .res 1                  ; >0 while main or NMI owns Bank 8 / VRC7 audio
 snd_nmi_missed:     .res 1                  ; >0 when NMI fired during a locked main call
+snd_next_song:      .res 1                  ; starts after the current BGM ends (0 = none)
 
 .segment "BANK8"
     .byte bank_tag_base + 8
@@ -95,6 +96,7 @@ snd_init:
     lda #0
     sta snd_song_id
     sta snd_playing
+    sta snd_next_song
     sta snd_se_id
     sta snd_se_timer
     sta snd_se_fm_mask
@@ -138,12 +140,16 @@ snd_play_song:
     sta shot_sound_frames
 
     lda snd_tmp0
+; A = song ID. A queued song starts here so existing effects can finish.
+snd_start_bgm:
+    ldy #0
+    sty snd_next_song
     sta snd_song_id
+    tax
     beq @stop_song
     cmp #snd_song_max + 1
     bcs @stop_song
 
-    tax
     lda arc_song_bank - 1,x
     sta snd_song_bank
     lda arc_song_patch - 1,x
@@ -415,7 +421,11 @@ snd_tick:
 @tick_se_now:
     jsr snd_update_se
     lda snd_playing
+    bne @tick_bgm
+    lda snd_next_song
     beq @tick_done
+    jsr snd_start_bgm
+@tick_bgm:
     lda prg_bank0
     sta snd_saved_bank0
     lda snd_song_bank

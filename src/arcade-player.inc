@@ -529,7 +529,7 @@ ap_init_stage:
     bne @keep_song              ; the opening starts its own music
     lda op_stage_song
     beq :+
-    lda #0                      ; the opening already started the stage song
+    lda #0                      ; the opening already queued the stage song
     sta op_stage_song
 @keep_song:
     rts

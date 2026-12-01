@@ -19,7 +19,7 @@ op_y: .res op_objects
 op_last_lo: .res op_objects     ; the last frame drawn whole (rs_draw_or_last)
 op_last_hi: .res op_objects
 op_time: .res 2                 ; frames since op_start
-op_stage_song: .res 1           ; 1 once the opening started the stage song (cleared at reset)
+op_stage_song: .res 1           ; 1 once the opening queued the stage song
 op_blackout: .res 1             ; post-cutscene arcade blackout frames before Stage 1 begins
 
 .segment "BANK3"
@@ -149,6 +149,12 @@ op_tick_b7:
     sta op_fade
     jsr op_fade_palette
 @already_dark:
+    lda #snd_song_map           ; $30 starts over the blackout, then continues into play.
+    jsr call_bank8_play_song
+    lda #snd_song_stage
+    sta snd_next_song
+    lda #1
+    sta op_stage_song
     lda #45                     ; ~0.75s arcade blackout pause before Stage 1 starts
     sta op_blackout
     rts
@@ -194,8 +200,7 @@ op_tick_b7:
 ; The opening's sounds at the frames the arcade sends them (MAME 0.289, counted from the
 ; first frame of $792D): arcade $35 coin/start trill + opening music $36 at 0 (carrying
 ; $3A kidnapping at 322, ending at 506), thunder rumble at 125 ($3C) and 189 ($3D), and
-; the armour $10 at 407. After the post-cutscene blackout finishes, op_finish_to_play_b7
-; restores the Stage 1 palette and starts $30/$2B.
+; the armour $10 at 407. The $30 jingle on entering the blackout is followed by $2B.
 op_sound_time_lo: .byte <0, <125, <189, <407
 op_sound_time_hi: .byte >0, >125, >189, >407
 op_sound_b7:

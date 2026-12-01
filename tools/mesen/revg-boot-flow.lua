@@ -1,5 +1,5 @@
 -- Boot to play in the game build (./build.ps1 -Hardware), with controller input only.
--- Power on -> title -> START -> arcade opening cutscene + blackout -> Stage 1 (arcade HUD)
+-- Power on -> title -> START -> opening cutscene + blackout with the map jingle -> Stage 1
 -- -> walk into first tombstone until real Stage 1 zombies use up all 3 lives -> GAME OVER -> title.
 local SCENE = 0x07
 local LIVES = 0x15
@@ -12,9 +12,11 @@ local OB_STATE = 0x69af
 local OB_XL = 0x6a27
 local OB_XH = 0x6a3b
 local SND_SONG_ID = 0x7800
+local SND_PLAYING = 0x7801
 local SND_SE_ID = 0x7803
 
-local TITLE, PLAY, CLEAR, GAME_OVER = 7, 4, 5, 6
+local TITLE, PLAY, CLEAR, GAME_OVER, MAP = 7, 4, 5, 6, 13
+local STAGE_SONG, MAP_SONG = 2, 11
 local STATE_MISS = 4
 
 local frame, phase, phaseFrame = 0, "boot", 0
@@ -22,9 +24,9 @@ local input = {}
 local deaths = 0
 local sawStartSe = false
 local sawTitleSong = false
-local sawOpenMap = false
 local sawRetryMap = false
 local blackoutFrames = 0
+local openingJingleFrames = 0
 local openingOamMax = 0
 local oobVramWrites = 0
 local ppuRendering = false
@@ -50,7 +52,7 @@ end, emu.callbackType.write, 0x2007, 0x2007, emu.memType.nesMemory)
 -- Verify Makai Map raster split lands strictly inside scanline 127 HBlank (dots 260..315)
 -- so the bottom panorama never jitters by +/-1 scanline across dot 256.
 emu.addMemoryCallback(function()
-    if ppuRendering and (phase == "open_map" or phase == "retry") and emu.read(SCENE, emu.memType.nesMemory) == CLEAR then
+    if ppuRendering and phase == "retry" and emu.read(SCENE, emu.memType.nesMemory) == CLEAR then
         local st = emu.getState()
         local sl, cyc = st["ppu.scanline"], st["ppu.cycle"]
         if sl >= 100 and sl < 200 then
@@ -100,6 +102,7 @@ emu.addEventCallback(function()
     elseif phase == "opening" then
         if read(SND_SONG_ID) == 1 then sawTitleSong = true end
         if read(SND_SE_ID) == 11 then sawStartSe = true end
+        if not check(scene ~= MAP and scene ~= CLEAR, "opening must not display the progression map") then return end
         local demo = read(DEMO_ACTIVE)
         if demo == 1 and phaseFrame >= 30 and phaseFrame <= 450 then
             local oam = 0
@@ -109,15 +112,28 @@ emu.addEventCallback(function()
         local pal1 = emu.read(1, emu.memType.nesPaletteRam)
         if phaseFrame > 515 and demo == 1 and pal1 == 0x0f then
             blackoutFrames = blackoutFrames + 1
+            if read(SND_SONG_ID) == MAP_SONG and read(SND_PLAYING) == 1 then
+                openingJingleFrames = openingJingleFrames + 1
+            end
         end
         if phaseFrame > 500 and demo == 0 and scene == PLAY then
             if not check(sawTitleSong and sawStartSe and blackoutFrames >= 35 and openingOamMax >= 8,
                     string.format("opening -> blackout (%dF) -> Stage 1 directly (scene=%d song=%s se=%s oamMax=%d)",
                         blackoutFrames, scene, tostring(sawTitleSong), tostring(sawStartSe), openingOamMax)) then return end
+            if not check(openingJingleFrames >= 35 and read(SND_SONG_ID) == MAP_SONG and read(SND_PLAYING) == 1,
+                    string.format("the map jingle must start during blackout and continue into Stage 1 (%dF, song=%d, playing=%d)",
+                        openingJingleFrames, read(SND_SONG_ID), read(SND_PLAYING))) then return end
             nextPhase("stage")
         elseif not check(phaseFrame < 700, string.format("opening did not enter Stage 1 directly (scene=%d demo=%d)", scene, demo)) then return end
     elseif phase == "stage" then
-        if read(SND_SONG_ID) == 2 then
+        if not check(scene == PLAY, "the map jingle must continue over gameplay") then return end
+        local song = read(SND_SONG_ID)
+        if song == MAP_SONG and read(SND_PLAYING) == 1 then
+            openingJingleFrames = openingJingleFrames + 1
+        end
+        if song == STAGE_SONG then
+            if not check(openingJingleFrames >= 210 and read(SND_PLAYING) == 1,
+                    string.format("Stage 1 music must follow the whole map jingle (observed %dF)", openingJingleFrames)) then return end
             local hudP1 = (readNt(0x2021) == 0x10 and readNt(0x2022) == 0x0c and readNt(0x2023) == 0x02
                 and readNt(0x2028) == 0x1c and readNt(0x2036) == 0x13 and readNt(0x2039) == 0x06)
             local hudShadow = (emu.read(0x10 * 16 + 8, emu.memType.nesChrRam) ~= 0)
@@ -132,7 +148,7 @@ emu.addEventCallback(function()
                     string.format("Stage 1 start: x=%d lives=%d hudP1=%s hudShadow=%s",
                         readWord(PLAYER_X), read(LIVES), tostring(hudP1), tostring(hudShadow))) then return end
             nextPhase("zombies")
-        elseif not check(phaseFrame < 60, "Stage 1 music did not start") then return end
+        elseif not check(phaseFrame < 240, "Stage 1 music did not follow the map jingle") then return end
     elseif phase == "zombies" then
         -- Walk into the first tombstone and wait for real Stage 1 zombies to land hits.
         input = {right = true}
@@ -170,7 +186,7 @@ emu.addEventCallback(function()
             nextPhase(deaths < 3 and "retry" or "game_over")
         end
     elseif phase == "retry" then
-        if scene == CLEAR and read(SND_SONG_ID) == 11 then sawRetryMap = true end
+        if scene == CLEAR and read(SND_SONG_ID) == MAP_SONG then sawRetryMap = true end
         if scene == CLEAR and phaseFrame >= 70 and (phaseFrame % 30) == 10 then
             input = {start = true}
         elseif read(AP_STATE) ~= STATE_MISS and read(SCENE) == PLAY and readWord(PLAYER_X) == 96 then
@@ -187,8 +203,8 @@ emu.addEventCallback(function()
         end
     elseif phase == "to_title" then
         if scene == TITLE then
-            print(string.format("PASS: title, opening+blackout(%dF), openMap, Stage 1, 3 misses+retryMap, GAME OVER, title (frame %d)",
-                blackoutFrames, frame))
+            print(string.format("PASS: title, opening+blackout(%dF), map jingle(%dF), Stage 1, 3 misses+retryMap, GAME OVER, title (frame %d)",
+                blackoutFrames, openingJingleFrames, frame))
             emu.stop(0)
         end
     end
