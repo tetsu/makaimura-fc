@@ -529,7 +529,14 @@ snd_update_fm_bgm:
     bcc @fm_check_opening_release
     cpy #$80
     bcc @fm_sustain_release
+    cpy #$d0
+    bcc @fm_store_release
+    cpy #$e0
     bcs @fm_store_release
+    ldy snd_song_id
+    cpy #snd_song_map
+    beq @fm_sustain_release
+    bne @fm_store_release
 @fm_check_opening_release:
     cpy #$50
     bcc @fm_store_release
@@ -539,7 +546,7 @@ snd_update_fm_bgm:
     cpy #snd_song_title
     bne @fm_store_release
 @fm_sustain_release:
-    ora #$20                    ; Let the brass and opening bass decay after key-off.
+    ora #$20                    ; Lengthen the release of the brass, opening bass, and map roll.
 @fm_store_release:
     sta snd_fm_fnum_hi,x
     jsr @fm_owned

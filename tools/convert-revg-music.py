@@ -344,11 +344,12 @@ def frame_of(tick, origin):
     return (tick - origin + TICKS_PER_FRAME // 2) // TICKS_PER_FRAME
 
 
-def encode_channel(events, instruments, start, stop, origin, marks):
+def encode_channel(events, instruments, start, stop, origin, marks, *, short_note_volume=None):
     """Bytes of one channel's events in [start, stop), frames counted from origin.
 
     instruments maps (layer, voice) to (patch number, volume, transpose); marks maps a
-    tick to the custom patch to load there ($63)."""
+    tick to the custom patch to load there ($63). short_note_volume overrides the
+    attenuation for attacks held for at most two frames."""
     timeline = []
     for tick, kind, midi, voice, layer in events:
         if start <= tick < stop:
@@ -409,6 +410,8 @@ def encode_channel(events, instruments, start, stop, origin, marks):
             emit(frame, length, 0x00)
             continue
         number, volume, transpose = instruments[key]
+        if short_note_volume is not None and kind == "attack" and length <= 2:
+            volume = short_note_volume
         register = number << 4 | volume
         if register != current:
             load_at(frame)
@@ -527,7 +530,7 @@ def main():
                         volume = 3
                     # Ensure gameplay lead custom patches have crisp attack & rich modulation
                     # so leads cut cleanly through the bass/harmony on VRC7.
-                    if name in ("stage", "boss", "stage3", "stage5", "map", "clear", "key"):
+                    if name in ("stage", "boss", "stage3", "stage5", "clear", "key"):
                         patch = bytes([
                             patch[0],
                             patch[1],
@@ -553,6 +556,13 @@ def main():
                             volume = max(0, volume - 1)
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
                         patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
+                    if name == "map" and voice == 11:
+                        # All five chord parts share this voice. A 4x carrier puts
+                        # the strongest partial at the arcade pitch. The half-sine
+                        # modulator adds upper partials, and the carrier's release
+                        # sustains the final chord under the roll.
+                        patch = bytes.fromhex("24 24 0e 4c c4 e2 05 14")
+                        volume = 2
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
@@ -606,8 +616,13 @@ def main():
                     inst, v_bal, trans = 12, 4, 12
                     instruments[(layer, voice)] = (inst, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
-                elif name in ("stage", "boss", "stage5", "map") and voice in (15, 20, 25, 27):
-                    # Bass Guitar fits these backing voices, including the map jingle bass.
+                elif name == "map" and voice == 27:
+                    # Keep the roll at the written pitch. The driver uses sustained
+                    # key-off to carry this preset through the short retriggers.
+                    instruments[(layer, voice)] = (13, 7, 0)
+                    notes.append(f"${layer:04x} voice {voice}: built-in 13 +0 vol 7 (roll vol 5) pitch {sounding:.0f}")
+                elif name in ("stage", "boss", "stage5") and voice in (15, 20, 25, 27):
+                    # Bass Guitar fits these backing voices.
                     trans = -12 if voice == 27 else 0
                     v_bal = min(15, volume + 1)
                     instruments[(layer, voice)] = (13, v_bal, trans)
@@ -672,7 +687,11 @@ def main():
                         if new_off > t_off:
                             extended[ei + 1] = (new_off, k_off, m_off, v_off, l_off)
                     ch_events = extended
-                data = encode_channel(ch_events, instruments, origin, end, origin, channel_marks) + [0xFE]
+                # The shortest notes of the closing map roll need more level
+                # because they spend most of their gate in the attack.
+                roll_volume = 5 if name == "map" and ch == 5 else None
+                data = encode_channel(ch_events, instruments, origin, end, origin, channel_marks,
+                                      short_note_volume=roll_volume) + [0xFE]
                 body.append(f"{label}:")
                 body += format_bytes(data)
                 size += len(data)
