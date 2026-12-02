@@ -476,7 +476,9 @@ snd_update_fm_bgm:
     jmp @fm_channel_end
 :
     cmp #$62
-    bcs @fm_untimed
+    bcc :+
+    jmp @fm_untimed
+:
     sta snd_tmp0                ; $00-$61
     cmp #$61
     bne :+
@@ -524,11 +526,21 @@ snd_update_fm_bgm:
     and #$0f
     ldy snd_fm_inst,x
     cpy #$70
-    bcc :+
+    bcc @fm_check_opening_release
     cpy #$80
-    bcs :+
-    ora #$20                    ; Synth Brass bass: slow the release without changing the gate.
-:
+    bcc @fm_sustain_release
+    bcs @fm_store_release
+@fm_check_opening_release:
+    cpy #$50
+    bcc @fm_store_release
+    cpy #$60
+    bcs @fm_store_release
+    ldy snd_song_id
+    cpy #snd_song_title
+    bne @fm_store_release
+@fm_sustain_release:
+    ora #$20                    ; Let the brass and opening bass decay after key-off.
+@fm_store_release:
     sta snd_fm_fnum_hi,x
     jsr @fm_owned
     bcs :+

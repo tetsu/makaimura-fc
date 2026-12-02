@@ -507,17 +507,6 @@ def main():
                     volume = min(15, volume + 1)
                 elif sounding >= 66:
                     volume = max(0, volume - 1)
-                if name == "title" and custom is None:
-                    # Keep $3A (kidnapping strings/brass, voice 8) fast-attack with rich sustain
-                    # so short 1.5F arcade notes ring clearly on VRC7.
-                    patch = bytes([
-                        patch[0], patch[1], patch[2], patch[3],
-                        (max(13, patch[4] >> 4) << 4) | (patch[4] & 15),
-                        (max(13, patch[5] >> 4) << 4) | (patch[5] & 15),
-                        patch[6],
-                        (patch[7] & 0xF0) | min(3, patch[7] & 15),
-                    ])
-                    volume = max(0, volume - 2)
                 # Headroom & BGM/SFX balance: attenuate VRC7 FM relative to 2A03 APU SEs so
                 # weapon throws, hits, damage, and pickups cut cleanly through gameplay BGM
                 # (gameplay +5 -> leads at +4 [-12 dB], harmony +5 [-15 dB], bass +6 [-18 dB];
@@ -530,6 +519,12 @@ def main():
                     atten = 5
                 volume = min(15, volume + atten)
                 if custom is None:
+                    if name == "title" and voice == 8:
+                        # The kidnapping arpeggios and held countermelody share this voice.
+                        # Double both operator frequencies to match the heard pitch. Feedback
+                        # and a half-sine carrier bring out the upper harmonics of the short notes.
+                        patch = bytes.fromhex("32 22 16 16 f3 f2 25 03")
+                        volume = 3
                     # Ensure gameplay lead custom patches have crisp attack & rich modulation
                     # so leads cut cleanly through the bass/harmony on VRC7.
                     if name in ("stage", "boss", "stage3", "stage5", "map", "clear", "key"):
@@ -545,19 +540,17 @@ def main():
                         ])
                         volume = max(0, volume - 1)
                     if name in ("stage", "boss", "stage3", "stage5") and voice in (6, 29):
-                        # The arcade lead has strong sidebands between its harmonics.
-                        # A 3:2 modulator ratio adds these on the VRC7. Moderate
-                        # feedback keeps the note clear at the existing volume setting.
-                        mod_multiplier, mod_level, feedback_and_waveform = 3, 14, 3
-                        if name in ("stage", "stage3", "stage5"):
-                            # A 5:2 ratio and half-sine carrier recover both even and odd harmonics.
-                            mod_multiplier, mod_level, feedback_and_waveform = 5, 23, 0x10 | 2
-                            if name == "stage":
-                                # Soften the upper harmonics as the Stage 1/2 notes hold.
-                                mod_envelope = (patch[4] & 0xF0) | 4
-                                patch = patch[:4] + bytes((mod_envelope,)) + patch[5:]
-                            elif name == "stage5":
-                                volume = max(0, volume - 1)
+                        # A 5:2 ratio and half-sine carrier recover both even and odd harmonics.
+                        mod_multiplier, mod_level, feedback_and_waveform = 5, 23, 0x10 | 2
+                        if name == "stage":
+                            # Soften the upper harmonics as the Stage 1/2 notes hold.
+                            mod_envelope = (patch[4] & 0xF0) | 4
+                            patch = patch[:4] + bytes((mod_envelope,)) + patch[5:]
+                        elif name == "boss":
+                            # The boss stabs need more lower harmonics and less treble.
+                            mod_multiplier, mod_level, feedback_and_waveform = 4, 20, 0x10 | 4
+                        if name in ("boss", "stage5"):
+                            volume = max(0, volume - 1)
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
                         patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
                     custom = patch
@@ -576,28 +569,30 @@ def main():
                     instruments[(layer, voice)] = (15, 15, 0)
                     notes.append(f"${layer:04x} voice {voice}: muted (APU thunder)")
                 elif name == "title" and voice == 13:
-                    # Voice 13 ($3A kidnapping bass/chords) is a heavy sustained low brass/organ;
-                    # use VRC7 Organ (8) +12 instead of Clarinet (5).
-                    instruments[(layer, voice)] = (8, min(15, volume + 1), 12)
-                    notes.append(f"${layer:04x} voice {voice}: built-in 8 +12 vol {min(15, volume + 1)} pitch {sounding:.0f}")
-                elif name == "title" and voice == 5:
-                    # Voice 5 ($36 graveyard eerie melody): Organ (8) -12 rings clearly.
-                    instruments[(layer, voice)] = (8, min(15, volume + 1), -12)
-                    notes.append(f"${layer:04x} voice {voice}: built-in 8 -12 vol {min(15, volume + 1)} pitch {sounding:.0f}")
-                elif name == "title" and voice == 18:
-                    # Voice 18 ($36 graveyard harmony): Violin/Strings (1) +0.
-                    instruments[(layer, voice)] = (1, min(15, volume + 1), 0)
-                    notes.append(f"${layer:04x} voice {voice}: built-in 1 +0 vol {min(15, volume + 1)} pitch {sounding:.0f}")
+                    # Preset 5 keeps the low chord's fundamental at the written pitch.
+                    # The sound driver lengthens its release for the opening song.
+                    instruments[(layer, voice)] = (5, 1, 0)
+                    notes.append(f"${layer:04x} voice {voice}: built-in 5 +0 vol 1 pitch {sounding:.0f}")
+                elif name == "title" and voice in (5, 18, 1):
+                    # Keep the graveyard prelude's organ, bright harmony and bass distinct.
+                    inst, v_bal, trans = {5: (8, 3, 0), 18: (15, 5, 12), 1: (14, 4, -12)}[voice]
+                    instruments[(layer, voice)] = (inst, v_bal, trans)
+                    notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 elif name in ("stage", "boss", "stage3", "stage5") and voice in (7, 9):
                     # Synth Brass follows the attack and low harmonics of the arcade
                     # bass voices. The driver uses the VRC7 sustain bit at key-off.
                     inst = 7
-                    trans = 12 if (name == "boss" and voice == 9) else 0
+                    trans = 0
                     v_bal = min(15, volume + 1)
-                    if name in ("stage3", "stage5") and voice == 9:
-                        v_bal = 2  # Bring the paired short bass pulses forward.
+                    if name in ("boss", "stage3", "stage5") and voice == 9:
+                        v_bal = 2  # Bring the short bass pulses forward.
                     instruments[(layer, voice)] = (inst, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
+                elif name == "boss" and voice == 25:
+                    # Reuse the lead patch an octave up for the bright third part.
+                    inst, v_bal, trans = 0, 3, 12
+                    instruments[(layer, voice)] = (inst, v_bal, trans)
+                    notes.append(f"${layer:04x} voice {voice}: custom {patch_index} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 elif name == "stage" and voice == 20:
                     # The Stage 1/2 countermelody needs more upper harmonics and a longer
                     # release than preset 13. Preset 7 sounds an octave lower at the same
