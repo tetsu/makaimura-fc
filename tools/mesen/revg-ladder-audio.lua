@@ -11,7 +11,7 @@
 --      - Stage 2 multi-page ladder mid-climb hit at dy=+10 knocks Arthur off ladder.
 --   3. BGM vs. SE volume balance:
 --      - Stage 1 VRC7 FM BGM ($30..$35 attenuation nibble) stays >= 4 (-12 dB or quieter).
---      - Stage 1 organ accompaniment reaches attenuation 5.
+--      - Both Stage 1 bass channels use Synth Brass at attenuation 5 with sustain on key-off.
 --      - APU weapon-throw SE and damage SE reach strong peak volume >= 13.
 
 local SCENE = 0x07
@@ -59,7 +59,8 @@ local input = {}
 local lastFmReg = -1
 local stageFmWrites = 0
 local stageFmMinAtten = 15
-local stageOrganMinAtten = 15
+local stageBassMask = 0
+local stageBassReleaseMask = 0
 local shotSePeakVol = 0
 local damageSePeakVol = 0
 local sawShotSe = false
@@ -117,15 +118,18 @@ emu.addMemoryCallback(function(_, value)
 end, emu.callbackType.write, 0x9010, 0x9010, emu.memType.nesMemory)
 
 emu.addMemoryCallback(function(_, value)
+    if read(SCENE) ~= PLAY or read(SND_SONG_ID) ~= SONG_STAGE then return end
     if lastFmReg >= 0x30 and lastFmReg <= 0x35 then
-        if read(SCENE) == PLAY and read(SND_SONG_ID) == SONG_STAGE then
-            local atten = value & 0x0f
-            if atten < 15 then
-                stageFmWrites = stageFmWrites + 1
-                if atten < stageFmMinAtten then stageFmMinAtten = atten end
-                if value >> 4 == 8 then stageOrganMinAtten = math.min(stageOrganMinAtten, atten) end
-            end
+        local atten = value & 0x0f
+        if atten < 15 then
+            stageFmWrites = stageFmWrites + 1
+            if atten < stageFmMinAtten then stageFmMinAtten = atten end
         end
+        if lastFmReg >= 0x34 and value == 0x75 then
+            stageBassMask = stageBassMask | (1 << (lastFmReg - 0x34))
+        end
+    elseif lastFmReg >= 0x24 and lastFmReg <= 0x25 and (value & 0x30) == 0x20 then
+        stageBassReleaseMask = stageBassReleaseMask | (1 << (lastFmReg - 0x24))
     end
 end, emu.callbackType.write, 0x9030, 0x9030, emu.memType.nesMemory)
 
@@ -172,12 +176,12 @@ emu.addEventCallback(function()
         local dt = frame - phaseFrame
         if dt == 10 or dt == 11 then
             input = {b = true}
-        elseif dt >= 45 then
+        elseif dt >= 70 then    -- The second bass part enters 50 music frames in.
             if not check(stageFmWrites >= 3, string.format("expected Stage 1 FM writes, got %d", stageFmWrites)) then return end
             if not check(stageFmMinAtten >= 4,
                 string.format("Stage 1 VRC7 BGM too loud: min atten=%d (expected >= 4 / -12 dB)", stageFmMinAtten)) then return end
-            if not check(stageOrganMinAtten == 5,
-                string.format("Stage 1 organ mix: min atten=%d (expected 5)", stageOrganMinAtten)) then return end
+            if not check(stageBassMask == 3 and stageBassReleaseMask == 3,
+                string.format("Stage 1 bass patch/release: patch mask=%d, release mask=%d", stageBassMask, stageBassReleaseMask)) then return end
             if not check(sawShotSe and shotSePeakVol >= 13,
                 string.format("weapon throw SE too quiet: saw=%s peak=%d (expected >= 13)", tostring(sawShotSe), shotSePeakVol)) then return end
             phase = "crouch_diag_turn"
@@ -414,9 +418,9 @@ emu.addEventCallback(function()
             if not check(read(AP_STATE) == STATE_KNOCKBACK and read(AP_ARMOR) == 1
                     and read(AP_LADDER_ANIM) == 0,
                 "Stage 2 multi-page mid-ladder hit at dy=+10 must trigger knockback") then return end
-            print(string.format("PASS: ladder anim (armor=%d naked=%d pal0=%s pal2=%s), S1/S2 ladder hits, audio mix (fmMinAtten=%d organMinAtten=%d shotVol=%d dmgVol=%d) (frame %d)",
+            print(string.format("PASS: ladder anim (armor=%d naked=%d pal0=%s pal2=%s), S1/S2 ladder hits, audio mix (fmMinAtten=%d bassMask=%d bassReleaseMask=%d shotVol=%d dmgVol=%d) (frame %d)",
                 armorFrameCount, nakedFrameCount, tostring(sawSkinPalOnNaked), tostring(sawArmorPalOnNaked),
-                stageFmMinAtten, stageOrganMinAtten, shotSePeakVol, damageSePeakVol, frame))
+                stageFmMinAtten, stageBassMask, stageBassReleaseMask, shotSePeakVol, damageSePeakVol, frame))
             emu.stop(0)
         end
     end

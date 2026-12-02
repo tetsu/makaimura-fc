@@ -2504,7 +2504,7 @@ oz_pig:
     bcc @out_early
     cpy #241
     bcs @out_early
-    jmp oz_pig_enter_fly
+    jmp @emerge
 @out_early:
     rts
 
@@ -2512,6 +2512,9 @@ oz_pig:
     dec ob_t0,x
     bne @out_early
     jsr oz_face_player
+@emerge:
+    lda #snd_se_ghost
+    jsr call_bank8_play_se
     jmp oz_pig_enter_fly
 
 @flying:

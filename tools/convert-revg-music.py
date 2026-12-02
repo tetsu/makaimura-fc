@@ -548,8 +548,16 @@ def main():
                         # The arcade lead has strong sidebands between its harmonics.
                         # A 3:2 modulator ratio adds these on the VRC7. Moderate
                         # feedback keeps the note clear at the existing volume setting.
-                        mod_flags = (patch[0] & 0xF0) | 3
-                        patch = bytes((mod_flags, patch[1], 14, 3)) + patch[4:]
+                        mod_multiplier, mod_level = 3, 14
+                        if name == "stage":
+                            mod_level = 18  # More attenuation on the modulator softens upper harmonics.
+                            volume = min(15, volume + 1)  # Keep the lead in balance with the chords and bass.
+                        elif name == "stage3":
+                            # Equal operator ratios bring out the arcade lead's even harmonics.
+                            mod_multiplier, mod_level = 2, 11
+                            volume = min(15, volume + 2)  # The two bass parts lead the Stage 3/4 mix.
+                        mod_flags = (patch[0] & 0xF0) | mod_multiplier
+                        patch = bytes((mod_flags, patch[1], mod_level, 3)) + patch[4:]
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
@@ -579,15 +587,24 @@ def main():
                     instruments[(layer, voice)] = (1, min(15, volume + 1), 0)
                     notes.append(f"${layer:04x} voice {voice}: built-in 1 +0 vol {min(15, volume + 1)} pitch {sounding:.0f}")
                 elif name in ("stage", "boss", "stage3", "stage5") and voice in (7, 9):
-                    # Arcade FM harmony/chords (voices 7 & 9): VRC7 Organ (8) / Synth Brass (7)
-                    # holds rich gothic sustain instead of decaying Piano (3).
-                    inst = 8 if voice == 7 else 7
+                    # Synth Brass follows the attack and low harmonics of the arcade
+                    # bass voices. The driver uses the VRC7 sustain bit at key-off.
+                    inst = 7
                     trans = 12 if (name == "boss" and voice == 9) else 0
                     v_bal = min(15, volume + 1)
+                    if name == "stage3" and voice == 9:
+                        v_bal = 2  # Bring the short bass pulses forward in the Stage 3/4 mix.
+                    instruments[(layer, voice)] = (inst, v_bal, trans)
+                    notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
+                elif name == "stage" and voice == 20:
+                    # The Stage 1/2 countermelody needs more upper harmonics and a longer
+                    # release than preset 13. Preset 7 sounds an octave lower at the same
+                    # note, so transpose to keep the same register as the old arrangement.
+                    inst, v_bal, trans = 7, 4, 12
                     instruments[(layer, voice)] = (inst, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 elif name in ("stage", "boss", "stage5", "map") and voice in (15, 20, 25, 27):
-                    # Arcade FM bass lines: VRC7 Bass Guitar (13) gives tight, punchy YM2203 bass.
+                    # Bass Guitar fits these backing voices, including the map jingle bass.
                     trans = -12 if voice == 27 else 0
                     v_bal = min(15, volume + 1)
                     instruments[(layer, voice)] = (13, v_bal, trans)

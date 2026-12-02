@@ -38,7 +38,8 @@ snd_se_stomp     = 12
 snd_se_thunder   = 13
 snd_se_jump      = 14
 snd_se_land      = 15
-snd_se_max       = 15
+snd_se_ghost     = 16
+snd_se_max       = snd_se_ghost
 
 snd_fm_channels   = 6
 
@@ -521,6 +522,13 @@ snd_update_fm_bgm:
 @fm_key_off:
     lda snd_fm_fnum_hi,x
     and #$0f
+    ldy snd_fm_inst,x
+    cpy #$70
+    bcc :+
+    cpy #$80
+    bcs :+
+    ora #$20                    ; Synth Brass bass: slow the release without changing the gate.
+:
     sta snd_fm_fnum_hi,x
     jsr @fm_owned
     bcs :+
@@ -653,21 +661,36 @@ snd_balance_fm_accompaniment:
 ; ---------------------------------------------------------------------------
 snd_se_pri:
     .byte 0, 1, 5, 4, 3, 2, 3, 2, 6, 1, 1, 5, 2, 4, 1, 1
+    .byte 1                     ; ghost
 snd_se_ch_a:
     .byte $ff, $01, $02, $00, $00, $02, $01, $01, $00, $01, $01, $00, $02, $02, $01, $02
+    .byte $00                   ; ghost on Pulse 1, alongside throws on Pulse 2
 snd_se_ch_b:
     .byte $ff, $ff, $00, $ff, $ff, $01, $ff, $02, $ff, $ff, $ff, $01, $01, $ff, $ff, $ff
+    .byte $ff
 snd_se_ptr_a_lo:
     .byte 0, <snd_se_shot_0, <snd_se_damage_0, <snd_se_key_0, <snd_se_pickup_0, <snd_se_hit_0, <snd_se_kill_0, <snd_se_clank_0, <snd_se_death_0, <snd_se_efire_0, <snd_se_rise_0, <snd_se_start_0, <snd_se_stomp_0, <snd_se_thunder_0, <snd_se_jump_0, <snd_se_land_0
+    .byte <snd_se_ghost_0
 snd_se_ptr_a_hi:
     .byte 0, >snd_se_shot_0, >snd_se_damage_0, >snd_se_key_0, >snd_se_pickup_0, >snd_se_hit_0, >snd_se_kill_0, >snd_se_clank_0, >snd_se_death_0, >snd_se_efire_0, >snd_se_rise_0, >snd_se_start_0, >snd_se_stomp_0, >snd_se_thunder_0, >snd_se_jump_0, >snd_se_land_0
+    .byte >snd_se_ghost_0
 snd_se_ptr_b_lo:
     .byte 0, <snd_se_none_stream, <snd_se_damage_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_hit_1, <snd_se_none_stream, <snd_se_clank_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream, <snd_se_start_1, <snd_se_stomp_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream
+    .byte <snd_se_none_stream
 snd_se_ptr_b_hi:
     .byte 0, >snd_se_none_stream, >snd_se_damage_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_hit_1, >snd_se_none_stream, >snd_se_clank_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream, >snd_se_start_1, >snd_se_stomp_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream
+    .byte >snd_se_none_stream
 snd_se_none_stream:
     .byte $ff
 .include "revg-se-data.inc"
+
+; Forest ghost: a quick upward glide, then a lower, wavering fade.
+snd_se_ghost_0:
+    .byte $77, $e6, $00, $7a, $ce, $00, $7d, $b4, $00, $7d, $a0, $00
+    .byte $7c, $a8, $00, $7b, $b8, $00, $bb, $cc, $00, $ba, $dd, $00
+    .byte $b9, $d2, $00, $b8, $dc, $00, $b7, $ed, $00, $b6, $e4, $00
+    .byte $b5, $ee, $00, $b3, $f9, $00, $b1, $ff, $00, $ff
+
 ; Title START chime (modeled on arcade $35 coin/start bell trill:
 ; C#6 ($63, 1109 Hz) / D6 ($5E, 1175 Hz) alternating every 4 frames on Pulse 1,
 ; with octave-up shimmer echo C#7 ($31) / D7 ($2F) on Pulse 2).
