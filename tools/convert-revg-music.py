@@ -549,14 +549,15 @@ def main():
                         # A 3:2 modulator ratio adds these on the VRC7. Moderate
                         # feedback keeps the note clear at the existing volume setting.
                         mod_multiplier, mod_level, feedback_and_waveform = 3, 14, 3
-                        if name == "stage":
-                            # Keep the sixth and eighth harmonics audible at the Stage 1/2
-                            # lead's higher pitches without making the whole mix brighter.
-                            mod_multiplier, mod_level, feedback_and_waveform = 5, 24, 0x10 | 3
-                        elif name == "stage3":
-                            # A 5:2 ratio and half-sine carrier retain the Stage 3/4 lead's
-                            # even harmonics and bring out its odd harmonics.
+                        if name in ("stage", "stage3", "stage5"):
+                            # A 5:2 ratio and half-sine carrier recover both even and odd harmonics.
                             mod_multiplier, mod_level, feedback_and_waveform = 5, 23, 0x10 | 2
+                            if name == "stage":
+                                # Soften the upper harmonics as the Stage 1/2 notes hold.
+                                mod_envelope = (patch[4] & 0xF0) | 4
+                                patch = patch[:4] + bytes((mod_envelope,)) + patch[5:]
+                            elif name == "stage5":
+                                volume = max(0, volume - 1)
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
                         patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
                     custom = patch
@@ -593,8 +594,8 @@ def main():
                     inst = 7
                     trans = 12 if (name == "boss" and voice == 9) else 0
                     v_bal = min(15, volume + 1)
-                    if name == "stage3" and voice == 9:
-                        v_bal = 2  # Bring the short bass pulses forward in the Stage 3/4 mix.
+                    if name in ("stage3", "stage5") and voice == 9:
+                        v_bal = 2  # Bring the paired short bass pulses forward.
                     instruments[(layer, voice)] = (inst, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 elif name == "stage" and voice == 20:
@@ -602,6 +603,12 @@ def main():
                     # release than preset 13. Preset 7 sounds an octave lower at the same
                     # note, so transpose to keep the same register as the old arrangement.
                     inst, v_bal, trans = 7, 4, 12
+                    instruments[(layer, voice)] = (inst, v_bal, trans)
+                    notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
+                elif name == "stage5" and voice == 15:
+                    # The late countermelody sits an octave above its note data.
+                    # Preset 12 brings out its upper harmonics and holds through the gaps.
+                    inst, v_bal, trans = 12, 4, 12
                     instruments[(layer, voice)] = (inst, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 elif name in ("stage", "boss", "stage5", "map") and voice in (15, 20, 25, 27):
@@ -685,7 +692,7 @@ def main():
         placement[name] = bank
         used[bank] += size
 
-    lines += ["; The VRC7 custom patches ($00-$07)."]
+    lines += [f"; The VRC7 custom patches ($00-${len(patches) - 1:02x})."]
     lines += ["arc_patches:"] + [f"    .byte {', '.join(f'${b:02x}' for b in p)}" for p in patches] + [""]
     lines += ["; By song id - 1: the custom patch loaded at the start, the data bank, the streams."]
     lines += ["arc_song_patch:", "    .byte " + ", ".join(str(s[1]) for s in songs)]
