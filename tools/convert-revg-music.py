@@ -548,16 +548,17 @@ def main():
                         # The arcade lead has strong sidebands between its harmonics.
                         # A 3:2 modulator ratio adds these on the VRC7. Moderate
                         # feedback keeps the note clear at the existing volume setting.
-                        mod_multiplier, mod_level = 3, 14
+                        mod_multiplier, mod_level, feedback_and_waveform = 3, 14, 3
                         if name == "stage":
-                            mod_level = 18  # More attenuation on the modulator softens upper harmonics.
-                            volume = min(15, volume + 1)  # Keep the lead in balance with the chords and bass.
+                            # Keep the sixth and eighth harmonics audible at the Stage 1/2
+                            # lead's higher pitches without making the whole mix brighter.
+                            mod_multiplier, mod_level, feedback_and_waveform = 5, 24, 0x10 | 3
                         elif name == "stage3":
-                            # Equal operator ratios bring out the arcade lead's even harmonics.
-                            mod_multiplier, mod_level = 2, 11
-                            volume = min(15, volume + 2)  # The two bass parts lead the Stage 3/4 mix.
+                            # A 5:2 ratio and half-sine carrier retain the Stage 3/4 lead's
+                            # even harmonics and bring out its odd harmonics.
+                            mod_multiplier, mod_level, feedback_and_waveform = 5, 23, 0x10 | 2
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
-                        patch = bytes((mod_flags, patch[1], mod_level, 3)) + patch[4:]
+                        patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
