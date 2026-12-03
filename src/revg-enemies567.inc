@@ -3253,6 +3253,8 @@ u_arremer:
     sta ob_hp,x
     lda #0
     sta ob_aux,x
+    lda #10
+    sta ob_aux2,x               ; First takeoff after ten walking ticks at 8F intervals.
     lda #90
     sta ob_t0,x
     lda #72
@@ -3292,6 +3294,10 @@ u_arremer:
     jsr add_vel
     dec ob_t0,x
     bne @ar_cr
+    ldy #0
+@ar_begin_shoot:
+    tya
+    sta ob_step,x               ; 0: restart on ground, 1: continue the interrupted glide.
     lda ob_aux,x
     and #7
     tay
@@ -3300,8 +3306,8 @@ u_arremer:
     inc ob_aux,x
     lda #3
     sta ob_state,x
-    lda #12
-    sta ob_t2,x
+    lda #13
+    sta ob_vyf,x                ; The glide's remaining time stays in ob_t2.
     lda #<rf_4DA7
     ldy #>rf_4DA7
     jmp set_anim
@@ -3323,6 +3329,15 @@ u_arremer:
     ldy #>rf_4D0F
     jmp set_anim
 @ar_cd:
+    lda rs_frame
+    and #7
+    bne @ar_try_dodge
+    dec ob_aux2,x
+    bne @ar_try_dodge
+    lda #20
+    sta ob_aux2,x
+    jmp @ar_lift
+@ar_try_dodge:
     lda #64
     jsr shot_near_x
     bcc @ar_sp
@@ -3343,6 +3358,7 @@ u_arremer:
     lda #112
     jsr abs_dx_le
     bcs @ar_yc
+@ar_lift:
     lda #2
     sta ob_state,x
     lda #0
@@ -3372,9 +3388,9 @@ u_arremer:
 @ar_fly:
     lda ob_step,x
     bne @arf1
-    lda #0
-    sta ob_vxi,x
-    sta ob_vxf,x
+    lda #$c0                    ; Advance toward Arthur from the first frame of lift.
+    ldy #1
+    jsr set_vx_dir
     lda #3
     sta ob_vyi,x
     lda #0
@@ -3386,7 +3402,6 @@ u_arremer:
     sta ob_step,x
     lda #60
     sta ob_t2,x
-    jsr face_player
     rts
 @arf1:
     cmp #1
@@ -3395,6 +3410,11 @@ u_arremer:
     ldy #1
     jsr set_vx_dir
     jsr add_vel
+    dec ob_t0,x
+    bne :+
+    ldy #1
+    jmp @ar_begin_shoot
+:
     dec ob_t2,x
     bne @ar_yc
     lda #2
@@ -3424,8 +3444,8 @@ u_arremer:
     ldy #>rf_4C53
     jmp set_anim
 @ar_shoot:
-    dec ob_t2,x
-    lda ob_t2,x
+    dec ob_vyf,x
+    lda ob_vyf,x
     cmp #6
     bne :+
     jsr fire_aimed_shot
@@ -3435,6 +3455,14 @@ u_arremer:
     cmp #0
     beq :+
     jmp @ar_yc2
+:
+    lda ob_step,x
+    beq :+
+    lda #2
+    sta ob_state,x
+    lda #<rf_4C9B
+    ldy #>rf_4C9B
+    jmp set_anim
 :
     jmp @ar_to_walk
 @ar_space:
@@ -3448,6 +3476,11 @@ u_arremer:
     pla
     sta ob_dir,x
     jsr add_vel
+    dec ob_t0,x
+    bne :+
+    ldy #0
+    jmp @ar_begin_shoot
+:
     dec ob_t2,x
     beq :+
     jmp @ar_yc2
@@ -5021,6 +5054,9 @@ shot_check:
     sbc ok_sylo,x
     cmp oz_t0
     bcc @sh_nx_j
+    ldx oz_i
+    jsr ap_enemy_in_shot_view
+    bcc @sh_nx_j
     jmp @sh_hit
 
 @sh_nx_j:
@@ -5064,6 +5100,10 @@ shot_check:
     lda oz_t0
     cmp #64
     bcs @sh_nx_j
+    ldx oz_i
+    jsr ap_enemy_in_shot_view
+    bcc @sh_nx_j
+    lda oz_t0
     ; Inside body! Outside face Y (-9..+9 -> offset 23..41), body reflects with clank.
     cmp #23
     bcc @as_reflect

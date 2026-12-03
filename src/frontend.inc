@@ -1367,7 +1367,7 @@ title_commit_vram:
     rts
 
 ; --- Option Screen (Bank 2) ---------------------------------------------------
-opt_row_count = 8
+opt_row_count = 9
 .ifdef REVG_STAGE1
 opt_weapon_count = 5
 .else
@@ -1493,7 +1493,18 @@ opt_commit_vram:
     clc
     adc #campaign_zero
     sta $2007
-    rts
+
+    ; Row 6: AIR JUMP (OFF / ON )
+    lda opt_row_hi+6
+    sta $2006
+    lda opt_row_val_lo+6
+    sta $2006
+    ldx #0
+    lda opt_air_jump
+    beq :+
+    ldx #3
+:
+    jmp opt_write_3
 
 opt_write_3:
     ldy #3
@@ -1544,9 +1555,9 @@ opt_tick:
     and #$90                    ; A ($80) / START ($10)
     beq @stay
     ldx opt_cursor
-    cpx #6
-    beq @go_sound_test
     cpx #7
+    beq @go_sound_test
+    cpx #8
     beq @go_exit
     lda #$01                    ; A/START on value row cycles forward
     bne @adjust
@@ -1574,7 +1585,15 @@ opt_tick:
     beq @adj_timer
     cpx #5
     beq @adj_lives
+    cpx #6
+    beq @adj_air_jump
     lda #0
+    rts
+@adj_air_jump:
+    lda opt_air_jump
+    eor #1
+    sta opt_air_jump
+    lda #1
     rts
 @adj_inv:
     lda opt_invincible
@@ -1659,11 +1678,11 @@ opt_tile_x_chr:
 opt_tile_arrow_chr:
     .byte $00, $10, $18, $1c, $1e, $1c, $18, $10, $00, $00, $00, $00, $00, $00, $00, $00 ; > ($39)
 opt_row_hi:
-    .byte $20, $21, $21, $21, $21, $22, $22, $22
+    .byte $20, $21, $21, $21, $21, $22, $22, $22, $22
 opt_row_cur_lo:
-    .byte $e4, $24, $64, $a4, $e4, $24, $64, $a4
+    .byte $e4, $24, $64, $a4, $e4, $24, $64, $a4, $e4
 opt_row_val_lo:
-    .byte $f4, $34, $74, $b4, $f4, $34
+    .byte $f4, $34, $74, $b4, $f4, $34, $74
 opt_lives_values:
     .byte 3, 5, 9
 opt_off_on_text:
@@ -1723,8 +1742,9 @@ opt_static_lines:
     fe_line $21a6, "WEAPON"
     fe_line $21e6, "TIME LIMIT"
     fe_line $2226, "LIVES"
-    fe_line $2266, "SOUND TEST"
-    fe_line $22a6, "EXIT"
+    fe_line $2266, "AIR JUMP"
+    fe_line $22a6, "SOUND TEST"
+    fe_line $22e6, "EXIT"
     fe_line $2326, "UP DOWN  LEFT RIGHT"
     fe_line $2346, "A START  B EXIT"
     .byte 0

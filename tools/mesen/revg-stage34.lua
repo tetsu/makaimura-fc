@@ -249,6 +249,7 @@ emu.addEventCallback(function()
         if nk > 0 then
             sawS3Key = true
             local kx = read(OB_XL + kidx) + 256 * read(OB_XH + kidx)
+            if not check(kx == 3365, string.format("Stage 3 key X must be 3365 (Xmax+37), got %d", kx)) then return end
             write(PLAYER_X, kx & 255); write(PLAYER_X + 1, kx >> 8)
         end
         if scene == CLEAR then
@@ -294,6 +295,7 @@ emu.addEventCallback(function()
         end
     elseif phase == "s4_boss" then
         write(AP_ARMOR, 2)
+        write(0x6012, 20) -- keep Arthur on-screen in boss arena (prevent fire/dragon knockback off-screen)
         local n, hidx = countKind(OK_DRAGON)
         if n == 9 then sawS4Dragon = true end
         if sawS4Dragon and hidx and read(OB_VAR + hidx) == 0 and frame > phaseFrame + 15 then
@@ -307,6 +309,7 @@ emu.addEventCallback(function()
         if nk > 0 then
             sawS4Key = true
             local kx = read(OB_XL + kidx) + 256 * read(OB_XH + kidx)
+            if not check(kx == 2853, string.format("Stage 4 key X must be 2853 (Xmax+37), got %d", kx)) then return end
             write(PLAYER_X, kx & 255); write(PLAYER_X + 1, kx >> 8)
         end
         if scene == CLEAR then

@@ -2333,7 +2333,7 @@ u_flyer:
 
 ; 5. Red Arremer ($05, Stages 3 & 4, Arcade $B4E6-$BC40):
 ;    Full 7-state machine (sleep X+-96 Y+-48 or free-wake on hit, ground walk 0.80,
-;    fly-over 1.75, shoot 6F+shot+6F, spacing 2.13, shot-dodge $0105, swoop 2.13),
+;    fly-over 1.75, shoot after 7F then recover 6F, spacing 2.13, shot-dodge $0105, swoop 2.13),
 ;    5F hit-stun, Y-only culling.
 u_arremer:
     lda ob_flash,x
@@ -2368,6 +2368,8 @@ u_arremer:
     lda #0
     sta ob_aux,x
     sta ob_mirror,x
+    lda #10
+    sta ob_aux2,x               ; First takeoff after ten walking ticks at 8F intervals.
     lda #90
     sta ob_t0,x
     lda #72
@@ -2382,6 +2384,8 @@ u_arremer:
     lda #0
     sta ob_aux,x
     sta ob_mirror,x
+    lda #10
+    sta ob_aux2,x
     lda #90
     sta ob_t0,x
     lda #72
@@ -2467,6 +2471,10 @@ u_arremer:
     jsr move_x
     dec ob_t0,x
     bne @ar_cr
+    ldy #0
+@ar_begin_shoot:
+    tya
+    sta ob_step,x               ; 0: restart on ground, 1: continue the interrupted glide.
     lda ob_aux,x
     and #7
     tay
@@ -2475,8 +2483,8 @@ u_arremer:
     inc ob_aux,x
     lda #3
     sta ob_state,x
-    lda #12
-    sta ob_t2,x
+    lda #13
+    sta ob_vyf,x                ; The glide's remaining time stays in ob_t2.
     jmp @ar_set_shoot_anim
 @ar_cr:
     dec ob_t1,x
@@ -2494,6 +2502,21 @@ u_arremer:
     sta ob_t2,x
     jmp @ar_set_fly_anim
 @ar_cd:
+    lda rs_frame
+    and #7
+    bne @ar_try_dodge
+    dec ob_aux2,x
+    bne @ar_try_dodge
+    lda #20
+    sta ob_aux2,x
+    lda #2
+    sta ob_state,x
+    lda #0
+    sta ob_step,x
+    lda #21
+    sta ob_t2,x
+    jmp @ar_set_fly_anim
+@ar_try_dodge:
     lda #64
     jsr shot_near_x
     bcc @ar_sp
@@ -2540,6 +2563,10 @@ u_arremer:
 @ar_fly:
     lda ob_step,x
     bne @arf1
+    lda #$c0                    ; Advance toward Arthur from the first frame of lift.
+    ldy #1
+    jsr set_vx_dir
+    jsr move_x
     lda #3
     sta ob_vyi,x
     lda #0
@@ -2551,7 +2578,6 @@ u_arremer:
     sta ob_step,x
     lda #60
     sta ob_t2,x
-    jsr face_player
     jmp @ar_set_fly_anim
 @arf1:
     cmp #1
@@ -2560,6 +2586,11 @@ u_arremer:
     ldy #1
     jsr set_vx_dir
     jsr move_x
+    dec ob_t0,x
+    bne :+
+    ldy #1
+    jmp @ar_begin_shoot
+:
     dec ob_t2,x
     bne @ar_ycull
     lda #2
@@ -2586,8 +2617,8 @@ u_arremer:
     jsr face_player
     jmp @ar_set_walk_anim
 @ar_shoot:
-    dec ob_t2,x
-    lda ob_t2,x
+    dec ob_vyf,x
+    lda ob_vyf,x
     cmp #6
     bne :+
     jsr fire_arremer_shot
@@ -2597,6 +2628,12 @@ u_arremer:
     cmp #0
     beq :+
     jmp offscreen_y_cull
+:
+    lda ob_step,x
+    beq :+
+    lda #2
+    sta ob_state,x
+    jmp @ar_set_fly_anim
 :
     jmp @ar_to_walk
 @ar_space:
@@ -2610,6 +2647,11 @@ u_arremer:
     pla
     sta ob_dir,x
     jsr move_x
+    dec ob_t0,x
+    bne :+
+    ldy #0
+    jmp @ar_begin_shoot
+:
     dec ob_t2,x
     bne @ar_yc2
     jmp @ar_to_walk
@@ -4179,18 +4221,26 @@ u_popup:
     sta ob_mirror,x
     lda #ofl_alive
     sta ob_flags,x
-    ; Spawn high in visible screen (oz_camy + 192 -> screen Y=48, below HUD) at camera_x + 144,
-    ; and save landing floor Y (oz_py) in ob_t1/t2.
-    lda camera_low
-    clc
-    adc #144
+    ; Arcade key spawn X = Xmax + 37 (S3: 3328+37 = 3365=$0D25, S4: 2816+37 = 2853=$0B25)
+    ; and fixed boss arena floor Y = 79 (S3: 959-880, S4: 255-176) so the 50F+70F clear
+    ; walk stops centered inside the castle gate instead of overshooting past it.
+    lda campaign_stage
+    cmp #4
+    beq @uk_s4
+    lda #<3365
     sta ob_xl,x
-    lda camera_high
-    adc #0
+    lda #>3365
     sta ob_xh,x
-    lda oz_py
+    jmp @uk_y
+@uk_s4:
+    lda #<2853
+    sta ob_xl,x
+    lda #>2853
+    sta ob_xh,x
+@uk_y:
+    lda #79
     sta ob_t1,x                 ; target landing floor Y lo
-    lda oz_py+1
+    lda #0
     sta ob_t2,x                 ; target landing floor Y hi
     lda oz_camy
     clc
@@ -4517,6 +4567,10 @@ shot_check:
     sec
     sbc ok_sylo,y
     cmp oz_t0
+    bcs :+
+    jmp @sh_nx
+:
+    jsr ap_enemy_in_shot_view
     bcs :+
     jmp @sh_nx
 :

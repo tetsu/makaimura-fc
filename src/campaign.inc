@@ -140,7 +140,15 @@ upload_campaign_hud:
 .ifdef REVG_STAGE1
     jmp @hud_done
 @upload_arcade_hud:
-    ; Row 2: PLAYER 1 score ($2042), TOP SCORE ($204E), TIME M:SS ($2056), L# + weapon ($205B)
+    ; If 2-axis scrolling swapped the off-screen HUD nametable ($20 <-> $28),
+    ; delegate full row 0..3 clear + attributes + labels to BANK7 draw_campaign_hud_b7.
+    lda hud_redraw_pending
+    beq @hud_values
+    lda #0
+    sta hud_redraw_pending
+    jmp draw_campaign_hud
+@hud_values:
+    ; Row 2: PLAYER 1 score ($xx42), TOP SCORE ($xx4E), TIME M:SS ($xx56), L# + weapon ($xx5B)
     lda #$42
     ldx #0
     jsr @write_score6
@@ -211,7 +219,7 @@ upload_campaign_hud:
     sta $2007
     rts
 @ppu20:
-    ldy #$20
+    ldy hud_nt_hi
     sty $2006
     sta $2006
     rts
@@ -248,7 +256,7 @@ upload_campaign_hud:
     sta campaign_hud_dirty
     rts
 @ppu20:
-    ldy #$20
+    ldy hud_nt_hi
     sty $2006
     sta $2006
     rts

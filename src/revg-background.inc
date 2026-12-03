@@ -298,6 +298,10 @@ revg_bg_stream:
     bne :+
     rts
 :
+    cmp #4
+    bcc :+
+    jsr revg2_update_hud_nt
+:
     lda prg_bank2
     pha
     ; Camera column = 16-bit camera X / 16.
@@ -741,17 +745,55 @@ revg_prepare_column:
     pla
     jmp select_bank2
 
+; Dual-NT HUD swap for 2-axis stages (horizontal mirroring, 60-row ring):
+; Playfield shows 26 rows starting at top_row = (pan_tile_y + hud_rows) mod 60.
+; - top_row in 5..33:  NT $2000 rows 0..3 are 100% off-screen -> place HUD on $2000.
+; - top_row in 35..59 or 0..3: NT $2800 rows 0..3 are 100% off-screen -> place HUD on $2800.
+; - top_row == 4 or 34: both are off-screen (hysteresis band, keep current HUD NT).
+revg2_update_hud_nt:
+    lda pan_tile_y
+    clc
+    adc #hud_rows
+@hud_mod60:
+    cmp #pan_page_rows * 2
+    bcc @hud_mod_ok
+    sbc #pan_page_rows * 2
+    bcs @hud_mod60
+@hud_mod_ok:
+    cmp #4
+    beq @hud_nt_done
+    bcc @want_28
+    cmp #34
+    beq @hud_nt_done
+    bcs @want_28
+    lda #$20
+    bne @chk_hud_swap
+@want_28:
+    lda #$28
+@chk_hud_swap:
+    cmp hud_nt_hi
+    beq @hud_nt_done
+    sta hud_nt_hi
+    lda #1
+    sta hud_redraw_pending
+    sta campaign_hud_dirty
+@hud_nt_done:
+    rts
+
 ; --- Stage 2 (2-axis) row & column preparation in BANK50 --------------------------------
 ; Prepare pan_row_tiles[0..31] and revg2_row_attr[0..7] for pan_need_row (0..59).
 revg2_prepare_row:
+    lda pan_ctrl
+    beq :+
+    jsr revg2_update_hud_nt
+:
     lda pan_need_row
     jsr pan_address_for_row
-    ; During live gameplay (pan_ctrl != 0), never overwrite the fixed HUD rows 0..3 ($2000..$207F)
-    ; when vertical scrolling wraps through even pages 0, 2, or 4 (Stages 2, 3, 5, 6).
+    ; During live gameplay (pan_ctrl != 0), never overwrite the active HUD rows 0..3 ($2000 or $2800).
     lda pan_ctrl
     beq @row_hud_ok
     lda pan_addr_hi
-    cmp #$20
+    cmp hud_nt_hi
     bne @row_hud_ok
     lda pan_addr_lo
     cmp #$80
@@ -882,10 +924,10 @@ revg2_prepare_row:
     lsr a
     lsr a
     tay
-    ; Keep palette 0 on HUD attribute row ($23C0..$23C7 on even pages 0, 2, 4).
+    ; Keep palette 0 on active HUD attribute row ($23C0..$23C7 or $2BC0..$2BC7).
     bne @do_row_attr
-    lda revg2_tmp0
-    and #1
+    lda pan_row_addr+1
+    cmp hud_nt_hi
     bne @do_row_attr
     lda #0
     ldx #7
@@ -997,11 +1039,11 @@ revg2_prepare_column:
     adc pan_top_rows
     sta pan_data_y
     jsr pan_address_for_row
-    ; During live gameplay (pan_ctrl != 0), never start a column write inside HUD rows 0..3 ($2000..$207F).
+    ; During live gameplay (pan_ctrl != 0), never start a column write inside active HUD rows 0..3.
     lda pan_ctrl
     beq @col_hud_ok
     lda pan_addr_hi
-    cmp #$20
+    cmp hud_nt_hi
     bne @col_hud_ok
     lda pan_local_y
     cmp #hud_rows
@@ -1270,17 +1312,18 @@ revg2_prepare_column:
 @cattr_same:
     ldy revg_count
     bne @cattr_read
-    ; Preserve HUD palette 0 on $23C0..$23C7 based on the actual target attribute page ($23).
+    ; Preserve HUD palette 0 on active HUD attribute row ($23C0..$23C7 or $2BC0..$2BC7).
     cpx revg2_attr_split
     bcs @ca_chk_hi2
     lda revg_attr_hi
-    jmp @ca_chk_23
+    jmp @ca_chk_hud
 @ca_chk_hi2:
     lda revg2_attr_hi2
-@ca_chk_23:
-    cmp #$23
+@ca_chk_hud:
+    and #$f8                    ; $23 -> $20, $2B -> $28
+    cmp hud_nt_hi
     bne @cattr_read
-    lda #0                      ; preserve HUD palette 0 on $23C0..$23C7
+    lda #0                      ; preserve HUD palette 0 on active HUD NT
     beq @cattr_st
 @cattr_read:
     lda revg_bg_active

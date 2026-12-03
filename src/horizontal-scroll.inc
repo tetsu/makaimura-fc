@@ -471,7 +471,15 @@ reset_hud_scroll:
     ora split_address_low
     sta split_address_low
 restore_hud_view:
+.ifdef REVG_STAGE1
+    lda hud_nt_hi
+    and #$08                    ; $20 -> 0, $28 -> 8
+    lsr a
+    lsr a                       ; 0 ($2000) or 2 ($2800)
+    ora #$a0
+.else
     lda #$a0            ; Nametable 0, 8x16 sprites, NMI enabled.
+.endif
     sta $2000
     lda #0
     sta $2005

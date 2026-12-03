@@ -62,7 +62,7 @@ revg2_bg_attr_lo:
 revg2_bg_attr_hi:
     .byte >revg2_bg_attr_p0_r0, >revg2_bg_attr_p0_r1, >revg2_bg_attr_p0_r2, >revg2_bg_attr_p0_r3, >revg2_bg_attr_p0_r4, >revg2_bg_attr_p0_r5, >revg2_bg_attr_p0_r6, >revg2_bg_attr_p0_r7
 revg2_bg_palette:
-    .byte $0F, $10, $00, $17, $0F, $01, $2C, $20, $0F, $02, $21, $2C, $0F, $0A, $19, $28
+    .byte $0F, $30, $00, $17, $0F, $01, $2C, $20, $0F, $02, $21, $2C, $0F, $0A, $19, $28
 revg2_bg_palette_zone2:
     .byte $0F, $2D, $00, $3D, $0F, $07, $16, $27
 revg2_bg_map_row0:
@@ -411,12 +411,12 @@ revg2_bg_attr_p1_r4:
     .byte $00, $88, $99, $40, $50, $50, $50, $5A, $52, $00, $00, $66, $22, $04, $05, $85, $95, $05, $85, $95, $01, $00, $66, $22, $00, $00, $00, $00, $00, $00, $00, $00
     .byte $80, $AA, $AA, $AA, $AA, $AA, $AA, $00, $CC, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $33, $00, $2A, $AA, $8A, $2A, $AA, $8A, $2A, $AA, $8A, $2A, $AA, $8A, $2A, $AA
     .byte $8A, $2A, $AA, $8A, $C8, $FA, $FA, $FA, $FA, $FA, $FA, $AA, $AA, $AA, $AA, $AA, $AA, $FF, $FF, $FF, $FF, $FF, $FF, $00, $00, $A0, $00, $AA, $AA, $AA, $AA, $00
-    .byte $80, $A0, $A0, $A0, $A0, $A0, $A0, $00, $00, $00, $00, $00, $68, $5A, $20, $00
+    .byte $80, $A0, $A0, $A0, $A0, $A0, $A0, $00, $00, $00, $00, $00, $A8, $AA, $20, $00
 revg2_bg_attr_p1_r5:
     .byte $00, $58, $59, $10, $6A, $22, $00, $66, $22, $00, $00, $A6, $22, $00, $00, $88, $9A, $00, $88, $A9, $00, $00, $66, $22, $00, $00, $00, $00, $00, $00, $00, $00
     .byte $88, $AA, $AA, $AA, $AA, $AA, $AA, $00, $CC, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $33, $00, $22, $AA, $88, $22, $0A, $88, $22, $AA, $88, $22, $AA, $88, $22, $0A
     .byte $88, $22, $AA, $88, $CC, $FF, $FF, $FF, $FF, $FF, $FF, $AA, $AA, $AA, $AA, $AA, $AA, $FF, $FF, $FF, $FF, $FF, $FF, $00, $00, $AA, $00, $AA, $AA, $AA, $AA, $00
-    .byte $AA, $AA, $AA, $AA, $AA, $AA, $AA, $00, $00, $00, $00, $00, $64, $55, $20, $00
+    .byte $AA, $AA, $AA, $AA, $AA, $AA, $AA, $00, $00, $00, $00, $00, $A8, $AA, $20, $00
 revg2_bg_attr_p1_r6:
     .byte $30, $88, $99, $00, $66, $22, $00, $66, $22, $00, $00, $66, $22, $00, $00, $88, $99, $00, $88, $99, $00, $00, $66, $22, $00, $00, $00, $00, $00, $00, $00, $00
     .byte $88, $AA, $AA, $AA, $AA, $AA, $AA, $A0, $AC, $AF, $AF, $AF, $AF, $AF, $AF, $AF, $A3, $00, $A2, $AA, $A8, $A2, $A8, $A8, $A2, $AA, $A8, $A2, $AA, $A8, $A2, $A8

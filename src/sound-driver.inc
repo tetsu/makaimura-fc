@@ -682,26 +682,62 @@ snd_se_pri:
     .byte 0, 1, 5, 4, 3, 2, 3, 2, 6, 1, 1, 5, 2, 4, 1, 1
     .byte 1                     ; ghost
 snd_se_ch_a:
-    .byte $ff, $01, $02, $00, $00, $02, $01, $01, $00, $01, $01, $00, $02, $02, $01, $02
+    .byte $ff, $01, $02, $00, $00, $02, $00, $02, $00, $01, $01, $00, $02, $02, $01, $02
     .byte $00                   ; ghost on Pulse 1, alongside throws on Pulse 2
 snd_se_ch_b:
-    .byte $ff, $ff, $00, $ff, $ff, $01, $ff, $02, $ff, $ff, $ff, $01, $01, $ff, $ff, $ff
+    .byte $ff, $02, $00, $ff, $ff, $00, $ff, $00, $ff, $ff, $ff, $01, $01, $ff, $ff, $ff
     .byte $ff
 snd_se_ptr_a_lo:
-    .byte 0, <snd_se_shot_0, <snd_se_damage_0, <snd_se_key_0, <snd_se_pickup_0, <snd_se_hit_0, <snd_se_kill_0, <snd_se_clank_0, <snd_se_death_0, <snd_se_efire_0, <snd_se_rise_0, <snd_se_start_0, <snd_se_stomp_0, <snd_se_thunder_0, <snd_se_jump_0, <snd_se_land_0
+    .byte 0, <snd_se_shot_0, <snd_se_damage_0, <snd_se_key_0, <snd_se_pickup_0, <snd_se_hit_0, <snd_se_kill_0, <snd_se_hit_0, <snd_se_death_0, <snd_se_efire_0, <snd_se_rise_0, <snd_se_start_0, <snd_se_stomp_0, <snd_se_thunder_0, <snd_se_jump_0, <snd_se_land_0
     .byte <snd_se_ghost_0
 snd_se_ptr_a_hi:
-    .byte 0, >snd_se_shot_0, >snd_se_damage_0, >snd_se_key_0, >snd_se_pickup_0, >snd_se_hit_0, >snd_se_kill_0, >snd_se_clank_0, >snd_se_death_0, >snd_se_efire_0, >snd_se_rise_0, >snd_se_start_0, >snd_se_stomp_0, >snd_se_thunder_0, >snd_se_jump_0, >snd_se_land_0
+    .byte 0, >snd_se_shot_0, >snd_se_damage_0, >snd_se_key_0, >snd_se_pickup_0, >snd_se_hit_0, >snd_se_kill_0, >snd_se_hit_0, >snd_se_death_0, >snd_se_efire_0, >snd_se_rise_0, >snd_se_start_0, >snd_se_stomp_0, >snd_se_thunder_0, >snd_se_jump_0, >snd_se_land_0
     .byte >snd_se_ghost_0
 snd_se_ptr_b_lo:
-    .byte 0, <snd_se_none_stream, <snd_se_damage_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_hit_1, <snd_se_none_stream, <snd_se_clank_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream, <snd_se_start_1, <snd_se_stomp_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream
+    .byte 0, <snd_se_shot_1, <snd_se_damage_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_hit_1, <snd_se_none_stream, <snd_se_hit_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream, <snd_se_start_1, <snd_se_stomp_1, <snd_se_none_stream, <snd_se_none_stream, <snd_se_none_stream
     .byte <snd_se_none_stream
 snd_se_ptr_b_hi:
-    .byte 0, >snd_se_none_stream, >snd_se_damage_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_hit_1, >snd_se_none_stream, >snd_se_clank_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream, >snd_se_start_1, >snd_se_stomp_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream
+    .byte 0, >snd_se_shot_1, >snd_se_damage_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_hit_1, >snd_se_none_stream, >snd_se_hit_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream, >snd_se_start_1, >snd_se_stomp_1, >snd_se_none_stream, >snd_se_none_stream, >snd_se_none_stream
     .byte >snd_se_none_stream
 snd_se_none_stream:
     .byte $ff
 .include "revg-se-data.inc"
+
+; Throw: a bright double sweep, with a light burst of air at the start.
+snd_se_shot_0:
+    .byte $77, $33, $00, $7e, $4d, $00, $7e, $60, $00, $7f, $78, $00
+    .byte $7f, $94, $00, $7f, $51, $00, $7c, $66, $00, $78, $7f, $00
+    .byte $77, $4b, $00, $76, $4c, $00, $75, $4d, $00, $74, $4f, $00
+    .byte $ff
+snd_se_shot_1:
+    .byte $32, $08, $34, $09, $33, $09, $32, $0a, $31, $0a, $35, $09
+    .byte $ff
+
+; Enemy hit and shield clank: a noisy onset, then two brighter, decaying
+; accents. Pulse 1 leaves the weapon throw free to play on Pulse 2.
+snd_se_hit_0:
+    .byte $3a, $07, $39, $08, $38, $08, $36, $08, $35, $09, $34, $09
+    .byte $34, $08, $33, $08, $32, $09, $32, $09, $33, $08, $32, $09
+    .byte $31, $09, $ff
+snd_se_hit_1:
+    .byte $ba, $17, $00, $b8, $16, $00, $b8, $17, $00, $b6, $17, $00
+    .byte $b6, $18, $00, $be, $14, $00, $be, $14, $00, $bd, $15, $00
+    .byte $bb, $16, $00, $ba, $17, $00, $be, $16, $00, $bf, $15, $00
+    .byte $bf, $15, $00, $bd, $16, $00, $bd, $16, $00, $bc, $17, $00
+    .byte $bb, $18, $00, $b9, $18, $00, $b8, $19, $00, $b7, $1a, $00
+    .byte $b7, $1b, $00, $b6, $1b, $00, $b5, $1c, $00, $b5, $1d, $00
+    .byte $b4, $1e, $00, $b3, $1f, $00, $b3, $20, $00, $b2, $20, $00
+    .byte $ff
+
+; Enemy defeat: the heavy low rise jumps into a short, brighter sweep.
+snd_se_kill_0:
+    .byte $bf, $ba, $02, $bf, $e5, $01, $bf, $c8, $01, $bf, $94, $01
+    .byte $bf, $5d, $01, $bf, $2d, $01, $bf, $fa, $00, $bf, $df, $00
+    .byte $bf, $c0, $00, $7f, $3a, $00, $7f, $33, $00, $7f, $2d, $00
+    .byte $7f, $28, $00, $7e, $4d, $00, $7c, $47, $00, $7a, $42, $00
+    .byte $79, $3b, $00, $78, $36, $00, $77, $3b, $00, $77, $3d, $00
+    .byte $76, $3e, $00, $76, $40, $00, $75, $41, $00, $74, $43, $00
+    .byte $73, $45, $00, $72, $47, $00, $ff
 
 ; Forest ghost: a quick upward glide, then a lower, wavering fade.
 snd_se_ghost_0:

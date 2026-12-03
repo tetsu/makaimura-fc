@@ -12,6 +12,7 @@ split_address_low: .res 1
 
 .segment "CODE"
 draw_hud:
+.ifndef REVG_STAGE1
     ; Initial terrain upload populated these attributes. Use palette zero
     ; across the HUD, independently of the terrain palettes.
     lda #$23
@@ -24,6 +25,7 @@ draw_hud:
     sta $2007
     dex
     bne :-
+.endif
 .if PRG_ROM_UNITS = 32
     lda campaign_stage
     beq :+

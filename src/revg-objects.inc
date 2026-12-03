@@ -1038,14 +1038,25 @@ rp_choose:
     lda #rp_kind_throw
     rts
 :
+    ; A horizontal platform moves Arthur's world X even with neutral input.
+    ; Use his walking direction while riding, including when he walks against it.
+    ldx ap_riding_plat
+    bmi @ground_motion
+    lda plat_type,x
+    cmp #plat_moving_h
+    bne @ground_motion
+    lda ap_move_dir
+    bne @walk
+@stand:
+    lda #rp_kind_stand
+    rts
+@ground_motion:
     lda player_x
     cmp rp_prev_x
     bne @walk
     lda player_x+1
     cmp rp_prev_x+1
-    bne @walk
-    lda #rp_kind_stand
-    rts
+    beq @stand
 @walk:
     lda #rp_kind_walk
     rts

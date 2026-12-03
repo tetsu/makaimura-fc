@@ -145,15 +145,12 @@ def encode_noise_stream(frames, vol_boost: int = 3, synth_from_tone: bool = Fals
 
 # (label_base, z80_cmd, ch_a, ch_b, max_frames, duty_bits, synth_noise_a)
 # Channel codes: 0 = Pulse 1, 1 = Pulse 2, 2 = Noise, 0xFF = none
-# Note: SE 1 (Pulse 2), SE 2 (Noise + Pulse 1), SE 3 (Pulse 1) preserve smoke test channel contracts.
+# The tuned throw/impact/defeat effects live in the sound driver.
+# SE 2 (Noise + Pulse 1) and SE 3 (Pulse 1) preserve smoke test channel contracts.
 SE_SPECS = [
-    ("snd_se_shot",   0x06, 1, 0xFF, 16, 0x40, False),  # Weapon throw (Pulse 2)
     ("snd_se_damage", 0x01, 2, 0,    18, 0x80, True),   # Arthur damaged (Noise impact + Pulse 1)
     ("snd_se_key",    0x10, 0, 0xFF, 28, 0x80, False),  # Armor / Key pickup (Pulse 1)
     ("snd_se_pickup", 0x10, 0, 0xFF, 20, 0x80, False),  # Item pickup (Pulse 1)
-    ("snd_se_hit",    0x0D, 2, 1,    12, 0x80, False),  # Enemy hit (Noise + Pulse 2)
-    ("snd_se_kill",   0x1B, 1, 0xFF, 16, 0x80, False),  # Enemy kill (Z80 tone-only -> Pulse 2)
-    ("snd_se_clank",  0x0D, 1, 2,    10, 0x40, False),  # Shield / tombstone clank (Pulse 2 + Noise)
     ("snd_se_death",  0x0F, 0, 0xFF, 28, 0x80, False),  # Boss defeat / death (Z80 tone-only -> Pulse 1)
     ("snd_se_efire",  0x23, 1, 0xFF, 14, 0x40, False),  # Enemy shot (Z80 tone-only -> Pulse 2)
     ("snd_se_rise",   0x17, 1, 0xFF, 16, 0x80, False),  # Zombie rise (Z80 tone-only -> Pulse 2)

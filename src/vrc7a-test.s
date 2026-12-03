@@ -272,7 +272,9 @@ check_bank:
     txa
     ora #bank_tag_base
     cmp $8000
-    bne memory_error
+    beq :+
+    jmp memory_error
+:
     inx
     cpx #fixed_bank + 1
     bne check_bank
@@ -317,6 +319,7 @@ check_bank:
     sta opt_no_timer
     sta opt_lives_idx
     sta opt_return_to
+    sta opt_air_jump
     lda #1
     sta opt_start_stage
     lda #0
@@ -1923,6 +1926,12 @@ opt_return_to: .res 1            ; 1 when Sound Test was opened from Option scre
 .include "revg-enemies567.inc"
 .include "revg-opening.inc"
 .endif
+
+.segment "WRAM"
+; Appended after all existing WRAM symbols so test addresses never shift.
+opt_air_jump: .res 1            ; 0 = OFF, 1 = ON (debug: press A in mid-air to jump again)
+hud_nt_hi: .res 1               ; $20 or $28: active HUD nametable high byte (2-axis dual-NT swap)
+hud_redraw_pending: .res 1      ; 1 when hud_nt_hi switched and HUD rows 0..3 need VBlank redraw
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

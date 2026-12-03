@@ -266,6 +266,9 @@ emu.addEventCallback(function()
             local px1 = read(0x6043) + 256 * read(0x6047)
             if not check(t1 == 3 and t2 == 3 and px1 == 2992,
                     string.format("Stage 2 Ice Palace Zone 4 Channel 4 lifts missing (t1=%d t2=%d px1=%d)", t1, t2, px1)) then return end
+            -- Advance camera into boss arena (page 13) so both Unicorns are on-screen for ap_enemy_in_shot_view.
+            write(CAMERA_X, 0); write(CAMERA_X + 1, 13)
+            write(PLAYER_X, 3360 & 255); write(PLAYER_X + 1, 3360 >> 8)
         end
         local n, idx = countKind(OK_UNICORN)
         local rem = read(S2_BOSS_REM)

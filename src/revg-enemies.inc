@@ -1090,6 +1090,8 @@ ap_shot_check_enemies:
     sbc ok_sylo,y
     cmp oz_t0
     bcc @next
+    jsr ap_enemy_in_shot_view
+    bcc @next
     jmp oz_shot_hit
 @next:
     inx
@@ -2871,7 +2873,6 @@ oz_arremer_flyt: .byte 10, 20, 30, 40, 50, 60
 ; By the power stage: fly 1.75 / 2.0, distance 2.13 / 2.25, dodge 1.13 / 1.38, rush
 ; 2.13 / 2.38 px (8.8).
 oz_arremer_fly_v:   .byte $c0, $00
-oz_arremer_fly_vi:  .byte 1, 2
 oz_arremer_dist_v:  .byte $22, $40
 oz_arremer_dodge_v: .byte $21, $61
 oz_arremer_rush_v:  .byte $22, $61
@@ -2957,12 +2958,7 @@ oz_arremer_walking:
     ; Rush (+$07).
     dec ob_t1,x
     bne :+
-    jsr oz_random
-    and #7
-    tay
-    lda oz_arremer_rush,y
-    sta ob_t1,x
-    jmp oz_arremer_start_rush
+    jmp oz_arremer_rush_due
 :
     ; Fly (+$08, every 8 frames).
     lda rs_frame
@@ -3027,6 +3023,7 @@ oz_arremer_walk:
     lda #ofl_shootable | ofl_harmful
     sta ob_flags,x
     lda #0
+    sta ob_step,x
     sta ob_vyf,x
     sta ob_vyi,x
     jsr oz_face_player
@@ -3114,11 +3111,11 @@ oz_arremer_threat_at:
     clc
     rts
 
-; --- shooting ($0102): 6 frames, the shot, 6 frames ---
+; --- shooting ($0102): 7 frames to fire, then 6 frames of recovery ---
 oz_arremer_start_shoot:
     lda #3
     sta ob_state,x
-    lda #12
+    lda #13
     sta ob_t2,x
     jsr ob_stop
     lda #<rf_4C58
@@ -3130,10 +3127,9 @@ oz_arremer_start_shoot:
     jmp oz_anim_lr
 
 oz_arremer_shoot:
-    dec ob_t2,x
     lda ob_t2,x
-    cmp #6
-    bne :+
+    cmp #7
+    bne @tick
     lda ob_xl,x
     sta oz_t0
     lda ob_xh,x
@@ -3150,20 +3146,24 @@ oz_arremer_shoot:
     ldy #>rf_FDD7
     jsr oz_aimed_shot
     ldx oz_obj
-    rts
-:
-    lda ob_t2,x
-    bne :+
+    bcs @out                    ; Keep the attack ready while all shot slots are full.
+@tick:
+    dec ob_t2,x
+    bne @out
     jsr oz_random
     and #7
     tay
     lda oz_arremer_fire,y
     sta ob_t0,x
-    jmp oz_arremer_walk
+    lda ob_step,x
+    beq :+
+    jmp oz_arremer_resume_fly
 :
+    jmp oz_arremer_walk
+@out:
     rts
 
-; --- flying ($0101): up 56-88 px in 21 frames, at the player, 80 px past, 5 frames ---
+; --- flying ($0101): rise during the approach, then fly 80 px past the player ---
 oz_arremer_takeoff:
     lda #4
     sta ob_state,x
@@ -3172,18 +3172,15 @@ oz_arremer_takeoff:
     lda #21
     sta ob_t2,x
     jsr oz_face_player
-    jsr ob_stop
+    jsr oz_arremer_fly_speed
     jsr oz_random
     and #$7f
-    clc
-    adc #$ab
     sta ob_vyf,x
-    lda #2
-    adc #0
-    sta ob_vyi,x                ; 2.67-3.17 px: 56-67 px
+    lda #6
+    sta ob_vyi,x
     jsr oz_random
     bpl :+
-    inc ob_vyi,x                ; or 3.67-4.17 px: 77-88 px
+    inc ob_vyi,x
 :
 oz_arremer_fly_anim:
     lda #<rf_4E09
@@ -3198,29 +3195,34 @@ oz_arremer_fly:
     jsr ob_move
     lda ob_step,x
     bne @glide
+    ; Ease out of the initial lift to a level glide after 21 frames.
+    lda ob_vyf,x
+    sec
+    sbc #$50
+    sta ob_vyf,x
+    bcs :+
+    dec ob_vyi,x
+:
     dec ob_t2,x
     bne @out
-    ; At the player at 1.75 px (2.0 powered up).
     inc ob_step,x
     lda #0
     sta ob_vyf,x
     sta ob_vyi,x
-    jsr oz_face_player
-    ldy ob_var,x
-    lda oz_arremer_fly_v,y
-    pha
-    lda oz_arremer_fly_vi,y
-    tay
-    pla
-    jsr ob_set_vx_dir
-    lda #160                    ; a limit, in case the player keeps ahead
-    sta ob_t2,x
-    jmp oz_arremer_fly_anim
+    jmp oz_arremer_resume_fly
 @out:
     rts
 @glide:
     cmp #2
     beq @wait
+    dec ob_t0,x
+    bne :+
+    jmp oz_arremer_start_shoot
+:
+    dec ob_t1,x
+    bne :+
+    jmp oz_arremer_rush_due
+:
     dec ob_t2,x
     beq @stop
     ; 80 px past the player: stop.
@@ -3247,6 +3249,20 @@ oz_arremer_fly:
     dec ob_t2,x
     bne @out
     jmp oz_arremer_start_down
+
+oz_arremer_resume_fly:
+    lda #4
+    sta ob_state,x
+    lda #160                    ; Limit pursuit if the player keeps ahead.
+    sta ob_t2,x
+    jsr oz_arremer_fly_speed
+    jmp oz_arremer_fly_anim
+
+oz_arremer_fly_speed:
+    ldy ob_var,x
+    lda oz_arremer_fly_v,y
+    iny                         ; 1.xx normally, 2.xx powered up.
+    jmp ob_set_vx_dir
 
 ; --- down to the ground in 16 frames ---
 oz_arremer_start_down:
@@ -3329,6 +3345,10 @@ oz_arremer_distance:
     jmp oz_arremer_start_dodge
 :
     jsr ob_move
+    dec ob_t0,x
+    bne :+
+    jmp oz_arremer_start_shoot
+:
     dec ob_t2,x
     bne @out
     jmp oz_arremer_walk
@@ -3383,6 +3403,12 @@ oz_arremer_dodge:
     rts
 
 ; --- the rush ($0106) ---
+oz_arremer_rush_due:
+    jsr oz_random
+    and #7
+    tay
+    lda oz_arremer_rush,y
+    sta ob_t1,x
 oz_arremer_start_rush:
     jsr oz_face_player
     jsr oz_rel_player
@@ -3470,6 +3496,11 @@ oz_arremer_rush_level:
 @out:
     rts
 @back:
+    lda ob_yl,x
+    cmp ob_by_l,x
+    beq :+
+    jmp oz_arremer_start_down
+:
     jmp oz_arremer_walk
 
 oz_arremer_swoop:

@@ -2020,6 +2020,33 @@ ap_step_air:
 .endif
     rts
 @air_moving:
+    ; Debug option: allow mid-air re-jump when A is pressed in flight.
+    lda opt_air_jump
+    beq @no_air_jump
+.ifdef REVG_STAGE1
+    lda attract_active
+    bne @no_air_jump
+.endif
+    lda ap_pressed
+    and #$80
+    beq @no_air_jump
+    jsr ap_held_dir
+    sta ap_air_dir
+    beq :+
+    jsr ap_face_dir
+:
+    jsr ap_reset_velocity
+    lda #1
+    sta ap_jump_phase
+    lda #0
+    sta ap_shot_phase
+.ifdef REVG_STAGE1
+    sta ap_shoot_lock
+.endif
+    lda #snd_se_jump
+    jsr call_bank8_play_se
+    jmp ap_air_motion
+@no_air_jump:
     ; Only the facing follows the controller in the air ($9572).
     jsr ap_held_dir
     beq :+
@@ -3483,6 +3510,98 @@ ap_step_lance:
 @rng2_hi: .byte >(2 * ap_lance_range), >(2 * ap_dagger_range)
 
 ap_revg_max_shots: .byte 3, 3, 2, 3, 2 ; lance, dagger, torch, cross, axe ($9E0F)
+
+; X = enemy slot after a shot overlaps its hitbox. Preserve X/Y, C set if
+; the enemy anchor is in the arcade camera-relative collision window.
+ap_enemy_in_shot_view:
+    tya
+    pha
+    lda campaign_stage
+    ldy ob_kind,x
+    cmp #2
+    beq @stage2
+    bcc @stage1
+    cmp #5
+    bcc @stage34
+    lda @shape567,y
+    jmp @shape
+@stage1:
+    lda @shape1,y
+    jmp @shape
+@stage2:
+    lda @shape2,y
+    jmp @shape
+@stage34:
+    lda @shape34,y
+@shape:
+    tay
+    lda ob_xl,x
+    sec
+    sbc camera_low
+    sta ap_tmp0
+    lda ob_xh,x
+    sbc camera_high
+    sta ap_tmp1
+    clc
+    lda ap_tmp0
+    adc @x_pad,y
+    sta ap_tmp0
+    lda ap_tmp1
+    adc #0
+    beq @x_in_range
+    cmp #1
+    bne @outside
+    lda @x_pad,y
+    asl a
+    cmp ap_tmp0
+    bcc @outside
+@x_in_range:
+    sty ap_tmp2
+    ; Enemy Y increases upward. Convert the port's downward camera offset
+    ; to the bottom origin of the arcade's collision window.
+    clc
+    lda ob_yl,x
+    adc ap_cam_y_lo
+    sta ap_tmp0
+    lda ob_yh,x
+    adc ap_cam_y_hi
+    sta ap_tmp1
+    ldy campaign_stage
+    sec
+    lda ap_tmp0
+    sbc @cam_base_lo,y
+    sta ap_tmp0
+    lda ap_tmp1
+    sbc @cam_base_hi,y
+    ldy ap_tmp2
+    cmp @y_limit_hi,y
+    bcc @inside
+    bne @outside
+    lda @y_limit_lo,y
+    cmp ap_tmp0
+    bcc @outside
+@inside:
+    sec
+    bcs @return
+@outside:
+    clc
+@return:
+    pla
+    tay
+    rts
+
+; Size classes observed for active enemies. The Unicorn and Satan use class
+; 4 (+/-24 X), Dragon uses class 3 (+/-16 X), Astaroth uses class 6 (+/-32 X).
+@shape1:   .byte 0,3,0,3,2,7,3,4,3,0,0,0,0,0,0,0,0
+@shape2:   .byte 0,3,2,3,0,3,3,3,4,0,0,0,0,0,0,0
+@shape34:  .byte 0,2,2,3,2,3,3,8,10,3,0,0,0,0,0,0,0,3
+@shape567: .byte 0,2,2,3,3,4,4,3,3,3,6,0,0,0,0,0,0,0
+@x_pad:      .byte 8,8,16,16,24,24,32,32,8,24,8
+@y_limit_lo: .byte <256,<240,<256,<240,<272,<256,<248,<256,<256,<240,<248
+@y_limit_hi: .byte >256,>240,>256,>240,>272,>256,>248,>256,>256,>240,>248
+@cam_base_lo: .byte 0,0,<240,<720,0,<960,<960,0
+@cam_base_hi: .byte 0,0,>240,>720,0,>960,>960,0
+
 ; Stage 3 (Section 2) rocks (arcade support type $01): (400,573), (528,573), (560,654).
 ; FC feet = 959 - arcade_ly (897=$0381, 897=$0381, 816=$0330); arcade Y = 959 - feet.
 ap_s3_tomb_count = 3

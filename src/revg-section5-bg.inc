@@ -62,7 +62,7 @@ revg6_bg_attr_lo:
 revg6_bg_attr_hi:
     .byte >revg6_bg_attr_p0_r0, >revg6_bg_attr_p0_r1, >revg6_bg_attr_p0_r2, >revg6_bg_attr_p0_r3, >revg6_bg_attr_p0_r4, >revg6_bg_attr_p0_r5, >revg6_bg_attr_p0_r6, >revg6_bg_attr_p0_r7, >revg6_bg_attr_p1_r0, >revg6_bg_attr_p1_r1, >revg6_bg_attr_p1_r2, >revg6_bg_attr_p1_r3, >revg6_bg_attr_p1_r4, >revg6_bg_attr_p1_r5, >revg6_bg_attr_p1_r6, >revg6_bg_attr_p1_r7, >revg6_bg_attr_p2_r0, >revg6_bg_attr_p2_r1, >revg6_bg_attr_p2_r2, >revg6_bg_attr_p2_r3, >revg6_bg_attr_p2_r4, >revg6_bg_attr_p2_r5, >revg6_bg_attr_p2_r6, >revg6_bg_attr_p2_r7, >revg6_bg_attr_p3_r0, >revg6_bg_attr_p3_r1, >revg6_bg_attr_p3_r2, >revg6_bg_attr_p3_r3, >revg6_bg_attr_p3_r4, >revg6_bg_attr_p3_r5, >revg6_bg_attr_p3_r6, >revg6_bg_attr_p3_r7, >revg6_bg_attr_p4_r0, >revg6_bg_attr_p4_r1, >revg6_bg_attr_p4_r2, >revg6_bg_attr_p4_r3, >revg6_bg_attr_p4_r4, >revg6_bg_attr_p4_r5, >revg6_bg_attr_p4_r6, >revg6_bg_attr_p4_r7
 revg6_bg_palette:
-    .byte $0F, $10, $00, $08, $0F, $2D, $00, $10, $0F, $2D, $10, $3D, $0F, $2D, $00, $3D
+    .byte $0F, $30, $00, $08, $0F, $2D, $00, $10, $0F, $2D, $10, $3D, $0F, $2D, $00, $3D
 revg6_bg_palette_zone2:
     .byte $0F, $08, $0C, $2D, $0F, $0C, $2D, $00
 revg6_bg_map_row0:

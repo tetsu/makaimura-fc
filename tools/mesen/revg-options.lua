@@ -99,10 +99,13 @@ emu.addEventCallback(function()
         if stepFrame == 6 or stepFrame == 10 then input = {right = true} end
         if stepFrame == 14 then nextStep() end
     elseif step == 9 then
-        -- Row 6 (SOUND TEST): Down, then A -> enters Sound Test.
+        -- Row 6 (AIR JUMP): Down, then Right -> ON.
+        -- Row 7 (SOUND TEST): Down, then A -> enters Sound Test.
         if stepFrame == 2 then input = {down = true} end
-        if stepFrame == 6 then input = {a = true} end
-        if stepFrame == 16 then
+        if stepFrame == 6 then input = {right = true} end
+        if stepFrame == 10 then input = {down = true} end
+        if stepFrame == 14 then input = {a = true} end
+        if stepFrame == 24 then
             if not check(scene == SOUND_TEST, "entered Sound Test from Option") then return end
             nextStep()
         end
@@ -140,6 +143,16 @@ emu.addEventCallback(function()
         if not check(read(AP_ARMOR) == 2 and read(AP_STATE) < 3 and read(LIVES) == 9,
                 string.format("invincible broken! armor=%d state=%d lives=%d",
                     read(AP_ARMOR), read(AP_STATE), read(LIVES))) then return end
+        if stepFrame == 140 then
+            -- Verify AIR JUMP ON: jump at 140, then press A again mid-air at 154 -> jump_phase resets to 1.
+            input = {a = true}
+        elseif stepFrame == 154 then
+            input = {a = true}
+        elseif stepFrame == 156 then
+            if not check(read(AP_STATE) == 1 and read(0x4e) < 160,
+                    string.format("AIR JUMP ON should allow mid-air re-jump (state=%d feet=%d)",
+                        read(AP_STATE), read(0x4e))) then return end
+        end
         if stepFrame == 360 then
             if not check(zombieSeen, "zombies should spawn during invincibility test") then return end
             local sameClock = (read(CLOCK_MIN) == startClock[1] and
@@ -164,7 +177,7 @@ emu.addEventCallback(function()
             nextStep()
         end
     elseif step == 16 then
-        -- Cursor was on row 6 (SOUND TEST) -> 3x Down wraps to row 1 (STAGE): 6->7->0->1.
+        -- Cursor was on row 7 (SOUND TEST) -> 3x Down wraps to row 1 (STAGE): 7->8->0->1.
         if stepFrame == 2 or stepFrame == 6 or stepFrame == 10 then input = {down = true} end
         -- STAGE: 4x Right -> Stage 5.
         if stepFrame == 14 or stepFrame == 18 or stepFrame == 22 or stepFrame == 26 then input = {right = true} end

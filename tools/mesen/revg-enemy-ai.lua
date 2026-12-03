@@ -1,6 +1,7 @@
 -- Regression test for Revision G arcade-accurate enemy & boss AI across Stages 1-7:
 --   1. Stage 1 Unicorn left-charge does NOT abort on frame 1 (moves past Arthur)
 --      Stage 1 Red Arremer dodges incoming shots while backing away and dives after the dodge.
+--      It advances while taking off, fires during flight, and keeps flying after firing.
 --   2. Stage 2 Mansion Big Man: Charge (state=2) + horiz shot (rf_FCF2/FA), Downward Shoot
 --      (state=3) + rf_FD02, 6F Hit-Stun (state=4, rf_51B0), and never despawns offscreen
 --   3. Stage 5 Floor Skull: completes 2 bounces + 80-px sine-arc leap (ob_step==2; no landing freeze!)
@@ -28,6 +29,8 @@ local PS_X_FRAC, PS_START_LO, PS_START_HI = 0x60ef, 0x60f2, 0x60f5
 local OB_KIND = 0x699b
 local OB_STATE = 0x69af
 local OB_STEP = 0x69c3
+local OB_T0 = 0x69d7
+local OB_T1 = 0x69eb
 local OB_T2 = 0x69ff
 local OB_XL = 0x6a27
 local OB_XH = 0x6a3b
@@ -38,6 +41,7 @@ local OB_CUR_H = 0x6aef
 local OB_HP = 0x6b67
 local OB_VAR = 0x6b7b
 local OB_DIR = 0x6ba3
+local OB_AUX = 0x6bdf
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
 local RF_FCF2, RF_FCFA, RF_FD02, RF_51B0 = 0x314D, 0x3165, 0x317D, 0x1305
@@ -54,6 +58,7 @@ local sawSkullLeap = false
 local sawS6UniHp10 = false
 local sawS6SatanV1Wake = false
 local arremerSlot, arremerDiveX, arremerDiveY
+local arremerLiftX, arremerLiftY, arremerShotX
 
 local function read(addr) return emu.read(addr, emu.memType.nesMemory) end
 local function readWord(addr) return read(addr) + 256 * read(addr + 1) end
@@ -75,6 +80,20 @@ local function findKind(kind, wantVar)
         end
     end
     return nil
+end
+
+local function objectX(slot)
+    return read(OB_XL + slot) + 256 * read(OB_XH + slot)
+end
+
+local function arremerShot()
+    for slot = 0, 19 do
+        if read(OB_KIND + slot) == 9 and math.abs(objectX(slot) - arremerShotX) <= 3
+                and read(OB_YL + slot) >= arremerLiftY + 55 then
+            return true
+        end
+    end
+    return false
 end
 
 local function setLance(x, vx)
@@ -154,13 +173,50 @@ emu.addEventCallback(function()
                 "Red Arremer should dive toward Arthur after dodging") then return end
         elseif read(OB_STATE + arremerSlot) == 2 then
             if not check(read(OB_HP + arremerSlot) == 2, "Red Arremer should retain its three-hit HP") then return end
+            write(OB_AUX + arremerSlot, 1)
+            write(OB_T0 + arremerSlot, 14)
+            write(OB_T1 + arremerSlot, 90)
+            phaseFrame = frame
+            phase = "s1_arremer_takeoff"
+        elseif not check(frame - phaseFrame < 120, "Red Arremer did not land after its dive") then return end
+    elseif phase == "s1_arremer_takeoff" then
+        write(AP_INVULN, 20)
+        if read(OB_STATE + arremerSlot) == 4 then
+            arremerLiftX = objectX(arremerSlot)
+            arremerLiftY = read(OB_YL + arremerSlot)
+            phaseFrame = frame
+            phase = "s1_arremer_flight"
+        elseif not check(frame - phaseFrame < 14, "Red Arremer did not take off") then return end
+    elseif phase == "s1_arremer_flight" then
+        write(AP_INVULN, 20)
+        if frame == phaseFrame + 10 then
+            local dx = math.abs(objectX(arremerSlot) - arremerLiftX)
+            if not check(dx >= 16 and dx <= 18 and read(OB_YL + arremerSlot) >= arremerLiftY + 40,
+                "rising Red Arremer should advance at 1.75 px/frame") then return end
+        elseif read(OB_STATE + arremerSlot) == 3 then
+            if not check(read(OB_YL + arremerSlot) >= arremerLiftY + 56,
+                "Red Arremer should fire while it is still in the air") then return end
+            arremerShotX = objectX(arremerSlot)
+            phaseFrame = frame
+            phase = "s1_arremer_fire"
+        elseif not check(frame - phaseFrame < 45, "Red Arremer did not prepare to fire in flight") then return end
+    elseif phase == "s1_arremer_fire" then
+        write(AP_INVULN, 20)
+        if frame == phaseFrame + 6 then
+            if not check(not arremerShot(), "Red Arremer fired before the end of its windup") then return end
+        elseif frame == phaseFrame + 7 then
+            if not check(arremerShot(), "Red Arremer should spawn its shot seven frames after windup") then return end
+        elseif frame == phaseFrame + 17 then
+            if not check(read(OB_STATE + arremerSlot) == 4 and read(OB_STEP + arremerSlot) == 1
+                and math.abs(objectX(arremerSlot) - arremerShotX) >= 6,
+                "Red Arremer should continue flying after the shot") then return end
             -- Warp to Stage 1 Unicorn boss arena (X=3360, page 13)
             write(PLAYER_X, 3360 & 255); write(PLAYER_X + 1, 3360 >> 8)
             write(CAMERA_X, 3328 & 255); write(CAMERA_X + 1, 3328 >> 8)
             write(PAN_X, 3328 & 255); write(PAN_X + 1, 3328 >> 8)
             phaseFrame = frame
             phase = "s1_uni"
-        elseif not check(frame - phaseFrame < 120, "Red Arremer did not land after its dive") then return end
+        end
 
     -- 1. Stage 1 Unicorn: force left-charge from 96 px right of Arthur and confirm it moves >= 24 px left!
     elseif phase == "s1_uni" then

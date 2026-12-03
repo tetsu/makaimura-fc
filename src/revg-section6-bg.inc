@@ -70,7 +70,7 @@ revg7_bg_attr_row5:
 revg7_bg_attr_row6:
     .byte $00, $00, $00, $00, $00, $00, $00, $00
 revg7_bg_palette:
-    .byte $0F, $10, $00, $2D, $0F, $06, $2D, $00, $0F, $09, $00, $10, $0F, $06, $2D, $16
+    .byte $0F, $30, $00, $2D, $0F, $06, $2D, $00, $0F, $09, $00, $10, $0F, $06, $2D, $16
 revg7_bg_palette_forest:
     .byte $0F, $0C, $2D, $00, $0F, $2D, $00, $10
 revg7_bg_right_start_lo:

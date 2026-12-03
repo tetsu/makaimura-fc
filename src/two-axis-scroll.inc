@@ -153,6 +153,11 @@ draw_pan:
     lda #0
     sta pan_x
     sta pan_ctrl
+.ifdef REVG_STAGE1
+    sta hud_redraw_pending
+    lda #$20
+    sta hud_nt_hi
+.endif
     ldx pan_y_page
     lda pan_page_tiles,x
     sta pan_need_row
@@ -902,15 +907,19 @@ upload_pan_column:
     sty $2006
     lda pan_col_addr
     and #31
+.ifdef REVG_STAGE1
+    cpy hud_nt_hi
+.else
     cpy #$20
+.endif
     bne @col_wrap_lo
     ldy pan_ctrl
     beq @col_wrap_lo
-    ; Never overwrite fixed HUD rows 0..3 ($2000..$207F) when column wraps into nametable $2000.
-    ora #$80                    ; row 4 ($2080 | col)
+    ; Never overwrite fixed HUD rows 0..3 ($2000/$2800) when column wraps into active HUD NT.
+    ora #$80                    ; row 4 ($xx80 | col)
     sta $2006
     txa
-    adc #(hud_rows - 1)         ; C=1 guaranteed by cpy #$20 falling through
+    adc #(hud_rows - 1)         ; C=1 guaranteed by cpy falling through
     tax
     cpx pan_col_length
     bcc @col_wrap_loop

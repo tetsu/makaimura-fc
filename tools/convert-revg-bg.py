@@ -63,7 +63,7 @@ CONTRAST_WEIGHT = float(__import__("os").environ.get("REVG_CONTRAST", 2))
 WATER_WEIGHT = 8
 WOOD_WEIGHT = 3             # preserve multi-shade wood grain on graveyard dead trees & forest trunks
 GROUND_PALETTE = 6          # the arcade palette of the grass and earth
-HUD_COLOUR = 0x10          # light grey HUD text, also the lightest stone colour
+HUD_COLOUR = 0x30          # white arcade HUD text, also the lightest stone colour
 # Palette 0 is shared by both halves and the HUD: the HUD colour and a darker grey, so
 # the stone (mountains, tombstones, the gate) keeps two shades everywhere.
 FIXED_COLOURS = (HUD_COLOUR, 0x00)
@@ -78,16 +78,21 @@ TOMBSTONES = [
     (752, 62, 0x585B), (768, 142, 0x5860), (864, 142, 0x5865), (960, 142, 0x5865),
     (960, 62, 0x585B), (1104, 62, 0x585B), (1264, 62, 0x5860), (1520, 62, 0x5865),
 ]
+# Section 2 (Stage 3 cave) rocks (support type $01, variant 3 -> frame $586A):
+# local X, local Y (arcade Y - y_min=512), frame pointer.
+SECTION2_ROCKS = [
+    (400, 61, 0x586A), (528, 61, 0x586A), (560, 142, 0x586A),
+]
 SPRITE_PALETTE_OFFSET = 0x80   # mj04g.bin: the sprite colours $40-$7F, RRRRGGGG then BBBBxxxx
 TOMBSTONE_WEIGHT = 8
 
 
-def tombstone_overlays(rom_path):
-    """(map column, map row) -> 16 rows of 16 RGB or None: the tombstone sprite pixels.
+def tombstone_overlays(rom_path, section=0):
+    """(map column, map row) -> 16 rows of 16 RGB or None: the tombstone/rock sprite pixels.
 
     A shape 3 object's sprites start 16 px left of its X, and the bottom pair's top row
-    is at map Y 256 - arcade Y: $F79D writes sprite Y 256 - Y, and both the sprites and
-    the 224-line screen start 16 lines down (map row 1)."""
+    is at map Y map_height - local_y: $F79D writes sprite Y 256 - Y, and both the sprites
+    and the 224-line screen start 16 lines down (map row 1)."""
     path = Path(__file__).resolve().parent / "mame" / "extract-revg-sprites.py"
     spec = importlib.util.spec_from_file_location("extract_revg_sprites", path)
     sp = importlib.util.module_from_spec(spec)
@@ -96,8 +101,10 @@ def tombstone_overlays(rom_path):
     with ZipFile(rom_path) as rom_zip:
         data = rom_zip.read("mj04g.bin")[SPRITE_PALETTE_OFFSET:SPRITE_PALETTE_OFFSET + 128]
     palette = [((data[i] >> 4) * 17, (data[i] & 15) * 17, (data[64 + i] >> 4) * 17) for i in range(64)]
+    items = TOMBSTONES if section == 0 else (SECTION2_ROCKS if section == 2 else [])
+    map_h = 256 if section == 0 else 1024
     canvas = {}
-    for x, y, pointer in TOMBSTONES:
+    for x, y, pointer in items:
         frame = rom.frame(pointer, 3)
         for code, left, top in sp.sprites_of(frame, 3):
             pens = rom.tile(code)
@@ -105,7 +112,7 @@ def tombstone_overlays(rom_path):
                 for sx in range(16):
                     pen = pens[15 - sy if frame["flip_y"] else sy][15 - sx if frame["flip_x"] else sx]
                     if pen != 15:
-                        canvas[(x + left + sx, 256 - y + top + sy)] = palette[frame["colour"] * 16 + pen]
+                        canvas[(x + left + sx, map_h - y + top + sy)] = palette[frame["colour"] * 16 + pen]
     cells = {}
     for (px, py), rgb in canvas.items():
         cell = cells.setdefault((px // 16, py // 16), [[None] * 16 for _ in range(16)])
@@ -294,7 +301,7 @@ def main():
             return 0
         return 1 if col > swap + VIEW_COLUMNS - 1 else 2
 
-    overlays = tombstone_overlays(args.rom) if args.section == 0 else {}
+    overlays = tombstone_overlays(args.rom, args.section) if args.section in (0, 2) else {}
 
     # Arcade 16 px tiles as drawn, with any tombstones drawn over them.
     sources = {}          # arcade tile code -> 16x16 colour numbers
@@ -636,6 +643,10 @@ def main():
         def pal_at_2p(col, row):
             if col >= width or not 0 <= row < len(rows):
                 return 0
+            if args.section == 1 and 217 <= col < 220 and 24 <= row < 27:
+                # Use the late-zone stone grays on the Stage 2 boss door face.
+                # Keep its tile indices so the face and the opening animation retain their shape.
+                return 2
             return attribute_palette[metatile_list[vmap[col][row]][4]]
         mt_cols = [
             [0 if meta[q] == BLANK else FIRST_SLOT + slot_of[meta[q]] for meta in metatile_list]

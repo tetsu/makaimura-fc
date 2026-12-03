@@ -1394,6 +1394,8 @@ shot_check:
     bcc @smiss
     ; Hit!
     ldx oz_obj
+    jsr ap_enemy_in_shot_view
+    bcc @snext
     jsr hit_enemy
     sec
     rts
