@@ -739,14 +739,66 @@ draw_campaign_hud_b7:
     rts
 .ifdef REVG_STAGE1
 @draw_arcade_hud:
-    ; Clear HUD rows 0..3 ($2000..$207F or $2800..$287F) and HUD attribute row first so
-    ; multi-page stages never leave background tiles in the HUD.
+    ; Ensure hud_nt_hi is valid ($20 or $28).
     lda hud_nt_hi
     cmp #$28
     beq :+
     lda #$20
     sta hud_nt_hi
 :
+    ; When hud_redraw_pending != 0 (live NMI swap), execute one small slice (5..1) per frame
+    ; so we never overflow NTSC VBlank while climbing 2-axis stages (Stages 2, 3, 5, 6).
+    lda hud_redraw_pending
+    beq @cold_full
+    cmp #1
+    beq @write_labels
+    cmp #2
+    beq @step_row3_attr
+    ; 5 -> row 0 ($00), 4 -> row 1 ($20), 3 -> row 2 ($40)
+    lda #5
+    sec
+    sbc hud_redraw_pending
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    ldy hud_nt_hi
+    sty $2006
+    sta $2006
+    ldx #32
+    lda #0
+:
+    sta $2007
+    dex
+    bne :-
+    rts
+@step_row3_attr:
+    lda hud_nt_hi
+    sta $2006
+    lda #$60
+    sta $2006
+    ldx #32
+    lda #0
+:
+    sta $2007
+    dex
+    bne :-
+    lda hud_nt_hi
+    ora #$03
+    sta $2006
+    lda #$c0
+    sta $2006
+    ldx #8
+    lda #0
+:
+    sta $2007
+    dex
+    bne :-
+    rts
+@cold_full:
+    ; Forced blank: clear HUD rows 0..3 ($2000..$207F or $2800..$287F) and HUD attribute row.
+    lda hud_nt_hi
     sta $2006
     lda #$00
     sta $2006
@@ -767,6 +819,7 @@ draw_campaign_hud_b7:
     sta $2007
     dex
     bne :-
+@write_labels:
     lda hud_nt_hi
     sta $2006
     lda #$21

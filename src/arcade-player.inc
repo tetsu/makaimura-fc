@@ -872,6 +872,17 @@ ap_update_frame:
 :
     lda ap_clear_seq
     beq :+
+    lda ap_state
+    cmp #ap_state_air
+    bne @clear_grounded
+    lda #0
+    sta ap_pad
+    sta ap_pressed
+    sta ap_air_dir
+    jsr ap_step_air
+    jsr ap_follow_camera
+    jmp submit_frame
+@clear_grounded:
     jmp call_bank6_clear_seq
 :
 .endif

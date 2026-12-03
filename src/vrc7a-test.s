@@ -320,6 +320,7 @@ check_bank:
     sta opt_lives_idx
     sta opt_return_to
     sta opt_air_jump
+    sta opt_sprite_mode
     lda #1
     sta opt_start_stage
     lda #0
@@ -1931,7 +1932,17 @@ opt_return_to: .res 1            ; 1 when Sound Test was opened from Option scre
 ; Appended after all existing WRAM symbols so test addresses never shift.
 opt_air_jump: .res 1            ; 0 = OFF, 1 = ON (debug: press A in mid-air to jump again)
 hud_nt_hi: .res 1               ; $20 or $28: active HUD nametable high byte (2-axis dual-NT swap)
-hud_redraw_pending: .res 1      ; 1 when hud_nt_hi switched and HUD rows 0..3 need VBlank redraw
+hud_redraw_pending: .res 1      ; 1..6 when hud_nt_hi switched and HUD rows 0..3 need VBlank redraw
+opt_sprite_mode: .res 1         ; 0 = OFF, 1 = SMART (Y-band 8-sprite), 2 = CAP 3 (3/cat round-robin)
+rs_band_cnt: .res 16            ; SMART mode: OAM sprite count per 16px Y band (0..15)
+rs_band_enforce: .res 1         ; SMART mode: 0 = always emit + count (Arthur/plat), 1 = cap at 8
+rs_cap_enemy: .res 1            ; CAP 3 mode: visible regular enemies emitted this frame
+rs_cap_eshot: .res 1            ; CAP 3 mode: visible enemy shots emitted this frame
+rs_cap_wep: .res 1              ; CAP 3 mode: visible player weapons emitted this frame
+rs_wep_phase: .res 1            ; round-robin start slot (0..2) for player weapons
+rs_shot_n: .res 1               ; remaining player shot slots in rs_draw_shots loop
+rs_band_b0: .res 1              ; scratch top 16px Y band index for SMART mode
+rs_band_b1: .res 1              ; scratch bottom 16px Y band index for SMART mode
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

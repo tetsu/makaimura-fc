@@ -99,14 +99,16 @@ clock_done:
     rts
 
 ; Labels only change on entry (display off); delegate cold draw to BANK7 so FIXED keeps headroom.
-draw_campaign_hud:
+call_b7_hud:
     lda prg_bank2
     pha
     lda #7
     jsr select_bank2
     jsr draw_campaign_hud_b7
     pla
-    jsr select_bank2
+    jmp select_bank2
+draw_campaign_hud:
+    jsr call_b7_hud
 upload_campaign_hud:
 .ifdef REVG_STAGE1
     lda arcade_mode
@@ -141,12 +143,11 @@ upload_campaign_hud:
     jmp @hud_done
 @upload_arcade_hud:
     ; If 2-axis scrolling swapped the off-screen HUD nametable ($20 <-> $28),
-    ; delegate full row 0..3 clear + attributes + labels to BANK7 draw_campaign_hud_b7.
+    ; run 5 tiny VBlank slices in BANK7 (32-40 B/frame) then write live values on slice 0.
     lda hud_redraw_pending
     beq @hud_values
-    lda #0
-    sta hud_redraw_pending
-    jmp draw_campaign_hud
+    dec hud_redraw_pending
+    bne call_b7_hud
 @hud_values:
     ; Row 2: PLAYER 1 score ($xx42), TOP SCORE ($xx4E), TIME M:SS ($xx56), L# + weapon ($xx5B)
     lda #$42

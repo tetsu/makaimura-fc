@@ -345,6 +345,8 @@ revg_bg_stream:
 @zone_ready:
     lda #0
     sta revg_chr_count
+    lda hud_redraw_pending
+    bne @defer_chr              ; HUD NT swap in progress: defer BG CHR to keep VBlank safe
     ldx #revg_chr_per_frame
     lda pan_need_col
     bmi @no_col_cap
@@ -774,7 +776,7 @@ revg2_update_hud_nt:
     cmp hud_nt_hi
     beq @hud_nt_done
     sta hud_nt_hi
-    lda #1
+    lda #6
     sta hud_redraw_pending
     sta campaign_hud_dirty
 @hud_nt_done:

@@ -199,7 +199,12 @@ next_campaign_stage:
     sta campaign_stage
     lda #0
     sta ap_bounce_back
+.ifdef REVG_STAGE1
+    sta checkpoint_reached
+    jmp show_map_ready
+.else
     jmp start_campaign_stage
+.endif
 @arcade_advance:
     lda #0
     sta ap_bounce_back

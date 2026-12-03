@@ -363,6 +363,13 @@ emu.addEventCallback(function()
             if not check(c0 == 19 and c1 == 9 and c2 == 10,
                 string.format("Loop 1 ending missing THIS ROOM IS AN ILLUSION... (%d,%d,%d)", c0, c1, c2)) then return end
         elseif frame == phaseFrame + 15 then
+            input = {start = true}; phaseFrame = frame; phase = "loop2_map"
+        end
+    elseif phase == "loop2_map" then
+        if frame == phaseFrame + 15 then
+            if not check(scene == CLEAR and read(SND_SONG_ID) == 11 and read(AP_LOOP) == 1 and read(CAMPAIGN_STAGE) == 1,
+                string.format("Loop 1 ending must transition to Loop 2 Stage 1 minimap (scene=%d song=%d loop=%d stg=%d)",
+                    scene, read(SND_SONG_ID), read(AP_LOOP), read(CAMPAIGN_STAGE))) then return end
             input = {start = true}; phaseFrame = frame; phase = "loop2_chk"
         end
     elseif phase == "loop2_chk" then

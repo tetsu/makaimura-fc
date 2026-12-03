@@ -69,7 +69,7 @@ emu.addEventCallback(function()
 
     if not startFrame then return end
     if not check(read(ARMOR) == 2, "Big Man hit the player during rapid fire") then return end
-    input.b = (frame - startFrame) % 9 == 0
+    input.b = (frame - startFrame) % 9 < 2
     if read(ENEMY_KIND + enemy) ~= EXPLOSION then return end
 
     if not check(#shots == 10, "expected ten successful throws") then return end

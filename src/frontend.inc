@@ -1367,7 +1367,7 @@ title_commit_vram:
     rts
 
 ; --- Option Screen (Bank 2) ---------------------------------------------------
-opt_row_count = 9
+opt_row_count = 10
 .ifdef REVG_STAGE1
 opt_weapon_count = 5
 .else
@@ -1504,7 +1504,24 @@ opt_commit_vram:
     beq :+
     ldx #3
 :
-    jmp opt_write_3
+    jsr opt_write_3
+
+    ; Row 7: SPRITE MODE (OFF   / SMART / CAP 3)
+    lda opt_row_hi+7
+    sta $2006
+    lda opt_row_val_lo+7
+    sta $2006
+    ldx opt_sprite_mode
+    lda opt_spmode_off,x
+    tax
+    ldy #5
+@sm_loop:
+    lda opt_spmode_names,x
+    sta $2007
+    inx
+    dey
+    bne @sm_loop
+    rts
 
 opt_write_3:
     ldy #3
@@ -1555,9 +1572,9 @@ opt_tick:
     and #$90                    ; A ($80) / START ($10)
     beq @stay
     ldx opt_cursor
-    cpx #7
-    beq @go_sound_test
     cpx #8
+    beq @go_sound_test
+    cpx #9
     beq @go_exit
     lda #$01                    ; A/START on value row cycles forward
     bne @adjust
@@ -1587,6 +1604,10 @@ opt_tick:
     beq @adj_lives
     cpx #6
     beq @adj_air_jump
+    cpx #7
+    bne :+
+    jmp @adj_sprite_mode
+:
     lda #0
     rts
 @adj_air_jump:
@@ -1666,6 +1687,23 @@ opt_tick:
 @adj_done:
     lda #1
     rts
+@adj_sprite_mode:
+    tya
+    and #$02
+    bne @sm_dec
+    inc opt_sprite_mode
+    lda opt_sprite_mode
+    cmp #3
+    bcc @adj_done
+    lda #0
+    sta opt_sprite_mode
+    beq @adj_done
+@sm_dec:
+    dec opt_sprite_mode
+    bpl @adj_done
+    lda #2
+    sta opt_sprite_mode
+    bne @adj_done
 
 opt_palette:
     .byte $0f, $30, $28, $16
@@ -1678,13 +1716,31 @@ opt_tile_x_chr:
 opt_tile_arrow_chr:
     .byte $00, $10, $18, $1c, $1e, $1c, $18, $10, $00, $00, $00, $00, $00, $00, $00, $00 ; > ($39)
 opt_row_hi:
-    .byte $20, $21, $21, $21, $21, $22, $22, $22, $22
+    .byte $20, $21, $21, $21, $21, $22, $22, $22, $22, $23
 opt_row_cur_lo:
-    .byte $e4, $24, $64, $a4, $e4, $24, $64, $a4, $e4
+    .byte $c4, $04, $44, $84, $c4, $04, $44, $84, $c4, $04
 opt_row_val_lo:
-    .byte $f4, $34, $74, $b4, $f4, $34, $74
+    .byte $d4, $14, $54, $94, $d4, $14, $54, $94
 opt_lives_values:
     .byte 3, 5, 9
+opt_spmode_off:
+    .byte 0, 5, 10
+opt_spmode_names:
+    fe_glyph 'O'
+    fe_glyph 'F'
+    fe_glyph 'F'
+    fe_glyph ' '
+    fe_glyph ' '
+    fe_glyph 'S'
+    fe_glyph 'M'
+    fe_glyph 'A'
+    fe_glyph 'R'
+    fe_glyph 'T'
+    fe_glyph 'C'
+    fe_glyph 'A'
+    fe_glyph 'P'
+    fe_glyph ' '
+    fe_glyph '3'
 opt_off_on_text:
     fe_glyph 'O'
     fe_glyph 'F'
@@ -1735,18 +1791,19 @@ opt_weapon_names:
     fe_glyph 'D'
 .endif
 opt_static_lines:
-    fe_line $208c, "OPTION"
-    fe_line $20e6, "INVINCIBLE"
-    fe_line $2126, "STAGE"
-    fe_line $2166, "LOOP"
-    fe_line $21a6, "WEAPON"
-    fe_line $21e6, "TIME LIMIT"
-    fe_line $2226, "LIVES"
-    fe_line $2266, "AIR JUMP"
-    fe_line $22a6, "SOUND TEST"
-    fe_line $22e6, "EXIT"
-    fe_line $2326, "UP DOWN  LEFT RIGHT"
-    fe_line $2346, "A START  B EXIT"
+    fe_line $206c, "OPTION"
+    fe_line $20c6, "INVINCIBLE"
+    fe_line $2106, "STAGE"
+    fe_line $2146, "LOOP"
+    fe_line $2186, "WEAPON"
+    fe_line $21c6, "TIME LIMIT"
+    fe_line $2206, "LIVES"
+    fe_line $2246, "AIR JUMP"
+    fe_line $2286, "SPRITE MODE"
+    fe_line $22c6, "SOUND TEST"
+    fe_line $2306, "EXIT"
+    fe_line $2346, "UP DOWN  LEFT RIGHT"
+    fe_line $2366, "A START  B EXIT"
     .byte 0
 
 title_grave_row_top:

@@ -100,12 +100,17 @@ emu.addEventCallback(function()
         if stepFrame == 14 then nextStep() end
     elseif step == 9 then
         -- Row 6 (AIR JUMP): Down, then Right -> ON.
-        -- Row 7 (SOUND TEST): Down, then A -> enters Sound Test.
+        -- Row 7 (SPRITE MODE): Down, Right -> SMART, Right -> CAP 3, Left -> SMART.
+        -- Row 8 (SOUND TEST): Down, then A -> enters Sound Test.
         if stepFrame == 2 then input = {down = true} end
         if stepFrame == 6 then input = {right = true} end
         if stepFrame == 10 then input = {down = true} end
-        if stepFrame == 14 then input = {a = true} end
-        if stepFrame == 24 then
+        if stepFrame == 14 then input = {right = true} end
+        if stepFrame == 18 then input = {right = true} end
+        if stepFrame == 22 then input = {left = true} end
+        if stepFrame == 26 then input = {down = true} end
+        if stepFrame == 30 then input = {a = true} end
+        if stepFrame == 40 then
             if not check(scene == SOUND_TEST, "entered Sound Test from Option") then return end
             nextStep()
         end

@@ -1751,8 +1751,12 @@ oz_key:
     sta ap_crouch
     sta ap_shoot_lock
     sta ap_clear_key_y          ; subpixel X accumulator for 1.125 px/F walk ($01.$20)
+    lda ap_state
+    cmp #ap_state_air
+    beq :+
     lda #ap_state_ground
     sta ap_state
+:
     lda #1
     sta ap_key_collected
     sta ap_clear_seq

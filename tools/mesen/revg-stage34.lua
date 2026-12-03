@@ -235,6 +235,7 @@ emu.addEventCallback(function()
         end
     elseif phase == "s3_boss" then
         write(AP_ARMOR, 2)
+        write(0x6012, 20) -- keep Arthur invulnerable during s3_boss test
         local n, hidx = countKind(OK_DRAGON)
         if n == 9 then sawS3Dragon = true end
         if sawS3Dragon and hidx and read(OB_VAR + hidx) == 0 and frame > phaseFrame + 15 then

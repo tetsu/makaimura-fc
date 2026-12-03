@@ -514,7 +514,7 @@ def main():
                 # weapon throws, hits, damage, and pickups cut cleanly through gameplay BGM
                 # (gameplay +5 -> leads at +4 [-12 dB], harmony +5 [-15 dB], bass +6 [-18 dB];
                 # title/name_entry +4; short fanfares/jingles +3).
-                if name in ("map", "clear", "key", "miss", "gameover"):
+                if name in ("map", "clear", "key", "miss", "gameover", "ending", "loop1_end"):
                     atten = 3
                 elif name in ("title", "name_entry"):
                     atten = 4
@@ -556,13 +556,19 @@ def main():
                             volume = max(0, volume - 1)
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
                         patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
-                    if name == "map" and voice == 11:
+                    if name in ("map", "loop1_end") and voice == 11:
                         # All five chord parts share this voice. A 4x carrier puts
                         # the strongest partial at the arcade pitch. The half-sine
                         # modulator adds upper partials, and the carrier's release
                         # sustains the final chord under the roll.
                         patch = bytes.fromhex("24 24 0e 4c c4 e2 05 14")
                         volume = 2
+                    if name == "ending" and voice == 8:
+                        # Section A harp/harpsichord arpeggio (frames 0-570.5): 1x carrier
+                        # with 2x modulator, half-sine carrier for upper overtones (OPN S2 7x),
+                        # FB=6 body, AR=15 for crisp 1F staccato attacks, and ringing release.
+                        patch = bytes.fromhex("32 21 12 16 f4 f3 35 14")
+                        volume = 3
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
@@ -578,6 +584,29 @@ def main():
                     # in revg-opening.inc at frames 125 and 189; mute the FM rumble substitute.
                     instruments[(layer, voice)] = (15, 15, 0)
                     notes.append(f"${layer:04x} voice {voice}: muted (APU thunder)")
+                elif name == "loop1_end" and voice == 13:
+                    instruments[(layer, voice)] = (5, 2, 0)
+                    notes.append(f"${layer:04x} voice {voice}: built-in 5 +0 vol 2 pitch {sounding:.0f}")
+                elif name == "ending" and voice == 17:
+                    # Section B lead (frames 574-1218): OPN ALG=4 primary S1(1x,FB=7)->S2(1x)
+                    # warm singing body + S3(2x)->S4(1x) chime attack transient. Load a second
+                    # custom patch at frame 572 (after Voice 8 ends at 570.5) via $63 pp.
+                    sec_b_patch = bytes.fromhex("32 21 15 15 e5 d2 44 15")
+                    if sec_b_patch not in patches:
+                        patches.append(sec_b_patch)
+                    sec_b_idx = patches.index(sec_b_patch)
+                    marks[origin + 572 * TICKS_PER_FRAME] = sec_b_idx
+                    instruments[(layer, voice)] = (0, 2, 0)
+                    notes.append(f"${layer:04x} voice {voice}: custom {sec_b_idx} (f572) vol 2 pitch {sounding:.0f}")
+                elif name == "ending" and voice == 19:
+                    # Section B countermelody & FM6 bass pedal (starts f553 before patch switch):
+                    # Preset 5 (2:1 warm reed/brass, FB=6) keeps warm singing harmonics.
+                    instruments[(layer, voice)] = (5, 3, 0)
+                    notes.append(f"${layer:04x} voice {voice}: built-in 5 +0 vol 3 pitch {sounding:.0f}")
+                elif name == "ending" and voice == 28:
+                    # Section B sustaining harmony/bass pad: Preset 7 (1:1 FB=7 warm brass/strings).
+                    instruments[(layer, voice)] = (7, 4, 0)
+                    notes.append(f"${layer:04x} voice {voice}: built-in 7 +0 vol 4 pitch {sounding:.0f}")
                 elif name == "title" and voice == 13:
                     # Preset 5 keeps the low chord's fundamental at the written pitch.
                     # The sound driver lengthens its release for the opening song.
@@ -669,19 +698,22 @@ def main():
                 else:
                     end = origin + TICKS_PER_FRAME
                 ch_events = events[ch]
-                if name == "title":
-                    # Arcade $36 and $3A use 1.5-1.75F key-on with long OPN release tails;
-                    # extend short gates to >= 5F (up to 1F before the next attack) so VRC7
-                    # envelopes open fully instead of clicking off before sounding.
+                if name in ("title", "ending"):
+                    # Arcade $36/$3A and $32 Section A (Voice 8) use 0.5-1.75F key-on with
+                    # long OPN release tails; extend short gates so VRC7 envelopes open
+                    # cleanly instead of clicking off before sounding.
+                    min_gate = 5 if name == "title" else 4
                     extended = list(ch_events)
                     for ei in range(len(extended) - 1):
                         t_on, kind, midi, v_id, lay = extended[ei]
                         if kind == "off" or v_id == 31:
                             continue
+                        if name == "ending" and v_id != 8:
+                            continue
                         t_off, k_off, m_off, v_off, l_off = extended[ei + 1]
                         if k_off != "off":
                             continue
-                        min_off = t_on + 5 * TICKS_PER_FRAME
+                        min_off = t_on + min_gate * TICKS_PER_FRAME
                         next_t = extended[ei + 2][0] - TICKS_PER_FRAME if ei + 2 < len(extended) else end
                         new_off = min(max(t_off, min_off), max(t_off, next_t))
                         if new_off > t_off:

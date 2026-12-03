@@ -584,6 +584,12 @@ rs_emit_mapped:
     bcc @prio_ok
     ora #$20                    ; OAM behind-BG priority for underground/underwater pieces
 @prio_ok:
+    ldx opt_sprite_mode
+    cpx #1
+    bne @emit_oam
+    jsr rs_smart_band_check
+    bcs @next
+@emit_oam:
     ldx rs_oam
     sta sprites+2,x
     tya
@@ -777,13 +783,48 @@ revg_draw_sprites:
     jmp @hide
 :
     ; OAM scanline priority: Arthur (1st, never flickers) -> Platforms -> Enemies -> Weapons.
-    ; Weapons sit last on 3 of 4 frames so they flicker first instead of characters,
-    ; and swap ahead of enemies on 1 of 4 frames so shots never vanish in dense crowds.
+    ; Mode 0 (OFF): weapons last on 3 of 4 frames, ahead of enemies on 1 of 4 frames.
+    ; Mode 1 (SMART): 16px Y-band 8-sprite cap + 1:1 per-frame alternation.
+    ; Mode 2 (CAP 3): max 3 enemies / 3 enemy shots / 3 weapons per frame, round-robin.
+    lda #0
+    sta rs_band_enforce
+    sta rs_cap_enemy
+    sta rs_cap_eshot
+    sta rs_cap_wep
+    lda opt_sprite_mode
+    beq @mode_prep_done
+    inc rs_wep_phase
+    lda rs_wep_phase
+    cmp #ap_max_shots
+    bcc :+
+    lda #0
+    sta rs_wep_phase
+:
+    lda opt_sprite_mode
+    cmp #1
+    bne @mode_prep_done
+    ldx #15
+    lda #0
+:
+    sta rs_band_cnt,x
+    dex
+    bpl :-
+@mode_prep_done:
     jsr rp_draw_player
     jsr rs_draw_platforms
+    lda #1
+    sta rs_band_enforce
+    lda opt_sprite_mode
+    beq @order_normal
+    lda rs_frame
+    and #1
+    beq @shots_first
+    bne @objs_first
+@order_normal:
     lda rs_frame
     and #3
     beq @shots_first
+@objs_first:
     jsr rs_draw_objects
     jsr rs_draw_shots
     jmp @hide
@@ -957,6 +998,9 @@ rp_still:
 ; A = Arthur's kind this frame.
 rp_choose:
     lda ap_clear_seq
+    beq @not_clear
+    ldy ap_state
+    cpy #ap_state_air
     beq @not_clear
     cmp #2
     beq @clear_pose
@@ -1202,7 +1246,12 @@ rs_axe_lo: .byte <rf_9D91, <rf_9D94, <rf_9D97, <rf_9D9A
 rs_axe_hi: .byte >rf_9D91, >rf_9D94, >rf_9D97, >rf_9D9A
 
 rs_draw_shots:
+    lda #ap_max_shots
+    sta rs_shot_n
     ldx #0
+    lda opt_sprite_mode
+    beq @shot
+    ldx rs_wep_phase
 @shot:
     stx rs_shot_i
     lda ps_active,x
@@ -1286,11 +1335,23 @@ rs_draw_shots:
     tax
     pla
     jsr rs_set_fc_y
+    lda opt_sprite_mode
+    cmp #2
+    bne @emit_shot
+    lda rs_cap_wep
+    cmp #3
+    bcs @next
+    inc rs_cap_wep
+@emit_shot:
     jsr rs_draw_fg
 @next:
     ldx rs_shot_i
     inx
     cpx #ap_max_shots
+    bcc :+
+    ldx #0
+:
+    dec rs_shot_n
     beq @far978
     jmp @shot
 @far978:
@@ -1549,6 +1610,24 @@ rs_draw_objects:
     jmp @next
 @y_vis:
     ldx rs_obj_i
+    lda opt_sprite_mode
+    cmp #2
+    bne @cap_ok
+    jsr rs_classify_obj
+    beq @cap_ok
+    cmp #1
+    beq @cap_chk_shot
+    lda rs_cap_enemy
+    cmp #3
+    bcs @skip_cull
+    inc rs_cap_enemy
+    bne @cap_ok
+@cap_chk_shot:
+    lda rs_cap_eshot
+    cmp #3
+    bcs @skip_cull
+    inc rs_cap_eshot
+@cap_ok:
     lda ob_mirror,x
     sta rs_mirror
     lda #$ff
@@ -1600,6 +1679,114 @@ rs_draw_objects:
     beq @far1142
     jmp @obj
 @far1142:
+    rts
+
+; Classify ob_kind,x for CAP 3 mode (preserves X).
+; Returns A: 0 = priority (boss/item/key/boom/popup/disc), 1 = enemy shot, 2 = regular enemy.
+rs_classify_obj:
+    lda ob_kind,x
+    ldy campaign_stage
+    cpy #2
+    beq @cls_s2
+    cpy #3
+    beq @cls_s34
+    cpy #4
+    beq @cls_s34
+    cpy #5
+    bcs @cls_s567
+    ; Stage 1: shot=9, priority=7 (Unicorn) or >=10 (item/boom/popup/disc/key/spark)
+    cmp #9
+    beq @ret_shot
+    cmp #7
+    beq @ret_prio
+    cmp #10
+    bcs @ret_prio
+    bcc @ret_enemy
+@cls_s2:
+    ; Stage 2: shot=9, priority=8 (Unicorn) or >=10
+    cmp #9
+    beq @ret_shot
+    cmp #8
+    bcs @ret_prio
+    bcc @ret_enemy
+@cls_s34:
+    ; Stage 3-4: shot=10, priority=9 (Dragon) or 11..16 (17=Magician is enemy)
+    cmp #10
+    beq @ret_shot
+    cmp #9
+    beq @ret_prio
+    cmp #11
+    bcc @ret_enemy
+    cmp #17
+    bcc @ret_prio
+    bcs @ret_enemy
+@cls_s567:
+    ; Stage 5-7: shot=11, priority=5 (Satan), 9 (Dragon), 10 (Astaroth), >=12
+    cmp #11
+    beq @ret_shot
+    cmp #5
+    beq @ret_prio
+    cmp #9
+    beq @ret_prio
+    cmp #10
+    beq @ret_prio
+    cmp #12
+    bcs @ret_prio
+@ret_enemy:
+    lda #2
+    rts
+@ret_shot:
+    lda #1
+    rts
+@ret_prio:
+    lda #0
+    rts
+
+; SMART mode (opt_sprite_mode == 1): check & increment 16px Y-band counters for an 8x16
+; sprite at OAM Y = Y. Preserves A (OAM attr) and Y. Returns C=1 to skip, C=0 to emit.
+rs_smart_band_check:
+    pha
+    tya
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta rs_band_b0
+    tya
+    clc
+    adc #15
+    bcc :+
+    lda #$ff
+:
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta rs_band_b1
+    lda rs_band_enforce
+    beq @sb_count
+    ldx rs_band_b0
+    lda rs_band_cnt,x
+    cmp #8
+    bcs @sb_skip
+    ldx rs_band_b1
+    lda rs_band_cnt,x
+    cmp #8
+    bcc @sb_count
+@sb_skip:
+    pla
+    sec
+    rts
+@sb_count:
+    ldx rs_band_b0
+    inc rs_band_cnt,x
+    cpx rs_band_b1
+    beq :+
+    ldx rs_band_b1
+    inc rs_band_cnt,x
+:
+    pla
+    clc
     rts
 
 ; ============================================================================
