@@ -1,6 +1,7 @@
 -- Cancel rapid fire: a direction tap ends the shot pose ($9259) and a B press made while
 -- the pose still had more than 5 updates left throws on the update after the cancel.
--- Without the tap, the same press is forgotten. Input frames are relative to the first B.
+-- Without the tap, the same press is forgotten. Landing and (FC only) crouching or
+-- standing up end the pose too. Input frames are relative to the first B.
 local SCENE, PLAYER_STATE, RAFT_X = 0x07, 0x6010, 0x6042
 local SHOTS, ZOMBIE_COUNT = 0x6026, 0x6077
 local ENEMY_KIND, ENEMY_FLAGS = 0x699b, 0x6b8f
@@ -27,6 +28,11 @@ local trials = {
     -- Landing ($9544) cancels too: a straight-up jump at -30 lands 36 updates later, and
     -- the press at pose 12 throws on the update after.
     {name = "landing", a = set{-30}, b = set{0, 3}, right = set{}, expected = {0, 7}},
+    -- FC only: crouching (down held two updates) and standing up (down let go) end the
+    -- pose too: a crouch throw on update 2 and a standing one on update 4.
+    {name = "crouch toggle", b = set{0, 2, 4}, down = set{1, 2}, right = set{}, expected = {0, 2, 4}},
+    -- Up while already standing is not a cancel.
+    {name = "up while standing", b = set{0, 3}, up = set{1, 2}, right = set{}, expected = {0}},
 }
 local frame, trial, firstInputFrame = 0, 1, nil
 local input, thrown = {}, {}
@@ -44,7 +50,7 @@ end, emu.callbackType.write, SHOTS, SHOTS + 2, cpu)
 emu.addEventCallback(function()
     frame = frame + 1
     input = {}
-    if frame >= 1500 then reject("timed out") return end
+    if frame >= 2000 then reject("timed out") return end
     if frame == 128 then input = {start = true, right = true} end
     if read(SCENE) ~= 4 then return end
 
@@ -64,6 +70,8 @@ emu.addEventCallback(function()
     input.b = current.b[elapsed] or false
     input.right = current.right[elapsed] or false
     input.a = current.a ~= nil and current.a[elapsed] or false
+    input.down = current.down ~= nil and current.down[elapsed] or false
+    input.up = current.up ~= nil and current.up[elapsed] or false
     if elapsed < 115 then return end
 
     if #thrown ~= #current.expected then reject("wrong number of shots") return end

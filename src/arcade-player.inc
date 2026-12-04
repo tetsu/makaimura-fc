@@ -1642,8 +1642,11 @@ ap_revg_stick:
     cmp ap_stick
     beq @clear
     sta ap_stick
+    lda ap_crouch
+    beq @clear
     lda #0
     sta ap_crouch
+    sta ap_shoot_lock           ; FC only: standing up ends the shot pose
 @clear:
     clc
     rts
@@ -1713,6 +1716,10 @@ ap_revg_stick:
     cmp ap_stick
     beq @clear
     sta ap_stick
+    lda ap_crouch
+    bne :+
+    sta ap_shoot_lock           ; FC only: crouching ends the shot pose (A = 0)
+:
     lda #1
     sta ap_crouch
     clc
@@ -1807,20 +1814,18 @@ ap_held_buttons:
     rts
 
 ; Crouching with neither up nor down held: stand up immediately (even during a
-; crouch-attack), and if the opposite horizontal direction is held, turn and cancel
-; the shot pose.
+; crouch-attack), which ends the shot pose (FC only: crouch-toggle rapid fire), and
+; turn if the opposite horizontal direction is held. A remembered shot press stays
+; (ap_shot_phase) and throws in this update.
 ap_crouch_release:
     lda #0
     sta ap_crouch
+    sta ap_shoot_lock
     jsr ap_held_dir
     beq @done
     sec
     sbc #1
-    cmp player_left
-    beq @done
     sta player_left
-    lda #0
-    sta ap_shoot_lock           ; a remembered shot press stays (ap_shot_phase)
 @done:
     rts
 

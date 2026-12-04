@@ -237,8 +237,9 @@ emu.addEventCallback(function()
         elseif dt == 14 then
             input = {}
         else
-            if not check(read(AP_CROUCH) == 0 and read(AP_SHOOT_LOCK) > 0,
-                string.format("releasing Down mid-crouch-attack must stand up immediately (crouch=%d lock=%d)",
+            -- Standing up also ends the pose (crouch-toggle rapid fire), so lock is 0.
+            if not check(read(AP_CROUCH) == 0 and read(AP_SHOOT_LOCK) == 0,
+                string.format("releasing Down mid-crouch-attack must stand up and end the pose (crouch=%d lock=%d)",
                     read(AP_CROUCH), read(AP_SHOOT_LOCK))) then return end
             phase = "walk_to_ladder"
             phaseFrame = frame
