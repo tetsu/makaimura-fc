@@ -2795,339 +2795,33 @@ u_zombie:
     bne @z_ret
     jmp free
 
-; --- Stage 2 Red Arremer ($05): Full Arcade 7-State Machine ($B4E6-$BC40) -------------
-; States: 0=sleep(X+-96,Y+-48 or hit), 1=walk($0100, 0.80 px/F), 2=fly-over($0101, 1.75 px/F),
-;   3=shoot($0102, 6F+shot+6F), 4=spacing($0103, 2.13 px/F 7..27F), 5=dodge($0105, 21F rise+hover),
-;   6=swoop/rush($0106, 2.13 level or 43F dive+climb).
+; --- Stage 2 Red Arremer ($05): Full Arcade State Machine ($B4C8-$BD4E) --------------
+; States: 0=sleep(16F wake), 1=walk($0100, 0.80 px/F), 2=fly-over($0101, 21F rise+VX, 80px past, 5F pause, desc),
+;   3=shoot($0102, 6F+shot+6F), 4=spacing($0103, 2.125 px/F 7..27F), 5=dodge($0105, 21F vert rise + 48F 1.125 drift),
+;   6=rush/swoop($0106, 2.125 level to 64px past, or 43F dive + 43F climb -> hover).
 u_arremer:
-    lda ob_flash,x
-    beq :+
-    rts
-:
-    lda ob_state,x
-    bne @ar_not0
-    lda ob_cur_l,x
-    ora ob_cur_h,x
-    bne :+
-    lda #<rf_4BAC
-    ldy #>rf_4BAC
-    jsr set_anim
-    lda #ofl_shootable | ofl_harmful
-    sta ob_flags,x
-    lda ob_yl,x
-    sta ob_by_l,x
-    lda ob_yh,x
-    sta ob_by_h,x
-:
-    lda ob_var,x
-    cmp #2
-    beq @ar_wake
-    lda #96
-    ldy #48
-    jsr rel_box_le
-    bcc @ar_ret0
-@ar_wake:
-    lda #2
-    sta ob_hp,x
-    lda #ofl_shootable | ofl_harmful
-    sta ob_flags,x
-    lda #0
-    sta ob_aux,x
-    lda #90
-    sta ob_t0,x
-    lda #72
-    sta ob_t1,x
-    lda #1
-    sta ob_state,x
-    lda #<rf_4C53
-    ldy #>rf_4C53
-    jmp set_anim
-@ar_ret0:
-    rts
-
-@ar_not0:
-    cmp #1
-    beq @ar_walk
-    cmp #2
-    bne :+
-    jmp @ar_fly
-:
-    cmp #3
-    bne :+
-    jmp @ar_shoot
-:
-    cmp #4
-    bne :+
-    jmp @ar_space
-:
-    cmp #5
-    bne :+
-    jmp @ar_dodge
-:
-    jmp @ar_swoop
-
-@ar_walk:
-    jsr face_player
-    lda #$cc                    ; 0.80 px/F
-    ldy #0
-    jsr set_vx_dir
-    jsr move
-    dec ob_t0,x
-    bne @ar_chk_rush
-    lda ob_aux,x
-    and #7
-    tay
-    lda @ar_fire_t,y
-    sta ob_t0,x
-    inc ob_aux,x
-    lda #3
-    sta ob_state,x
-    lda #12
-    sta ob_t2,x
-    lda #<rf_4DA7
-    ldy #>rf_4DA7
-    jmp set_anim
-@ar_chk_rush:
-    dec ob_t1,x
-    bne @ar_chk_dist
-    lda ob_aux,x
-    and #7
-    tay
-    lda @ar_rush_t,y
-    sta ob_t1,x
-    lda #6
-    sta ob_state,x
-    lda #0
-    sta ob_step,x
-    lda #43
-    sta ob_t2,x
-    jsr face_player
-    lda #<rf_4D0F
-    ldy #>rf_4D0F
-    jmp set_anim
-@ar_chk_dist:
-    lda #64
-    jsr shot_near_x
-    bcc @ar_no_dg
-    lda #5
-    sta ob_state,x
-    lda #0
-    sta ob_step,x
-    lda #21
-    sta ob_t2,x
-    lda #<rf_4C9B
-    ldy #>rf_4C9B
-    jmp set_anim
-@ar_no_dg:
-    jsr rel_player
-    lda oz_dx+1
-    bpl :+
-    lda #0
-    sec
-    sbc oz_dx
-    tay
-    lda #0
-    sbc oz_dx+1
-    jmp :++
-:
-    ldy oz_dx
-    lda oz_dx+1
-:
-    bne @ar_go_fly
-    cpy #48
-    bcc @ar_go_space
-    cpy #113
-    bcc @ar_w_ret
-@ar_go_space:
-    lda #4
-    sta ob_state,x
-    jsr rng
-    and #15
-    clc
-    adc #10
-    sta ob_t2,x
-    cpy #80
-    bcs @ar_sp_in
-    lda ob_dir,x
-    eor #1
-    sta ob_step,x
-    rts
-@ar_sp_in:
-    lda ob_dir,x
-    sta ob_step,x
-@ar_w_ret:
-    rts
-@ar_go_fly:
-    lda #2
-    sta ob_state,x
-    lda #0
-    sta ob_step,x
-    lda #21
-    sta ob_t2,x
-    lda #<rf_4C9B
-    ldy #>rf_4C9B
-    jmp set_anim
-
-@ar_fly:
-    lda ob_step,x
-    bne @arf_not0
-    lda #0
-    sta ob_vxi,x
-    sta ob_vxf,x
-    lda #3
-    sta ob_vyi,x
-    lda #0
-    sta ob_vyf,x
-    jsr move
-    dec ob_t2,x
-    bne @arf_ret
-    lda #1
-    sta ob_step,x
-    lda #64
-    sta ob_t2,x
-    jsr face_player
-    rts
-@arf_not0:
-    cmp #1
-    bne @arf_desc
-    lda #$c0                    ; 1.75 px/F
-    ldy #1
-    jsr set_vx_dir
-    jsr move
-    dec ob_t2,x
-    bne @arf_ret
-    lda #2
-    sta ob_step,x
-    lda #16
-    sta ob_t2,x
-    rts
-@arf_desc:
-    lda #0
-    sta ob_vxi,x
-    sta ob_vxf,x
-    lda #$fd
-    sta ob_vyi,x
-    lda #0
-    sta ob_vyf,x
-    jsr move
-    jsr on_ground
-    bcs @arf_land
-    dec ob_t2,x
-    bne @arf_ret
-@arf_land:
-    jsr snap_ground
-    jmp @ar_to_walk
-@arf_ret:
-    rts
-
-@ar_shoot:
-    dec ob_t2,x
-    lda ob_t2,x
-    cmp #6
-    bne :+
-    lda #0
-    jmp fire_shot
-:
-    cmp #0
-    bne @arf_ret
-    jmp @ar_to_walk
-
-@ar_space:
-    lda ob_dir,x
+    lda prg_bank0
     pha
-    lda ob_step,x
-    sta ob_dir,x
-    lda #$20                    ; 2.13 px/F
-    ldy #2
-    jsr set_vx_dir
+    lda #18
+    jsr select_bank0
+    jsr u_arremer_b14
     pla
-    sta ob_dir,x
-    jsr move
-    dec ob_t2,x
-    bne @arf_ret
-    jmp @ar_to_walk
-
-@ar_dodge:
-    lda ob_step,x
-    bne @ard_not0
-    lda #0
-    sta ob_vxi,x
-    sta ob_vxf,x
-    lda #1
-    sta ob_vyi,x
-    lda #$20                    ; 1.13 px/F
-    sta ob_vyf,x
-    jsr move
-    dec ob_t2,x
-    bne @arf_ret
-    lda #1
-    sta ob_step,x
-    lda #40
-    sta ob_t2,x
-    rts
-@ard_not0:
-    cmp #1
-    beq :+
-    jmp @arf_desc
-:
-    dec ob_t2,x
-    lda ob_t2,x
-    cmp #20
-    bne :+
-    lda #0
-    jsr fire_shot
-    rts
-:
-    cmp #0
-    beq :+
-    rts
-:
-    lda #2
-    sta ob_step,x
-    lda #24
-    sta ob_t2,x
-    rts
-
-@ar_swoop:
-    lda #$20                    ; 2.13 px/F
-    ldy #2
-    jsr set_vx_dir
-    lda ob_step,x
-    bne @ars_up
-    jsr rel_player
-    lda #0
-    ldy oz_dy+1
-    bmi :+
-    ldy oz_dy
-    cpy #16
-    bcc :+
-    lda #$ff
-:
-    sta ob_vyi,x
-    jsr move
+    jmp select_bank0
+ar_on_ground_b49:
+    lda #13
+    jsr select_bank0
     jsr on_ground
-    bcc :+
-    jsr snap_ground
-:
-    dec ob_t2,x
-    bne @ars_ret
-    jmp @ar_to_walk
-@ars_up:
-    lda #1
-    sta ob_vyi,x
-    jsr move
-    dec ob_t2,x
-    bne @ars_ret
-@ar_to_walk:
-    lda #1
-    sta ob_state,x
-    lda #<rf_4C53
-    ldy #>rf_4C53
-    jmp set_anim
-@ars_ret:
+    php
+    lda #18
+    jsr select_bank0
+    plp
     rts
-@ar_fire_t: .byte 90, 100, 220, 130, 160, 180, 200, 120
-@ar_rush_t: .byte 72, 136, 85, 92, 108, 144, 70, 49
+ar_snap_ground_b49:
+    lda #13
+    jsr select_bank0
+    jsr snap_ground
+    lda #18
+    jmp select_bank0
 
 ; --- Boss: 2x Unicorn ($08 var 1 & 4, HP 10 each, Arcade $C3B7-$CB0D) ------------------
 u_unicorn:
@@ -3922,5 +3616,682 @@ s2_water_zones:
     .byte 2608/16, 3,  2640/16, 0,  2672/16, 1,  2800/16, 2 ; Zone 2
     .byte 2800/16, 2,  2832/16, 3,  2864/16, 0,  2896/16, 1 ; Zone 3
     .byte 2896/16, 1,  2992/16, 2,  3024/16, 3,  0,       0 ; Zone 4
+
+
+.segment "BANK18"
+u_arremer_b14:
+    lda ob_flash,x
+    beq :+
+    rts
+:
+    lda ob_state,x
+    bne @ar_not0
+    lda ob_cur_l,x
+    ora ob_cur_h,x
+    bne @ar_chk_wake
+    lda #<rf_4BAC
+    ldy #>rf_4BAC
+    jsr set_anim
+    lda #ofl_shootable | ofl_harmful
+    sta ob_flags,x
+    lda #0
+    sta ob_t2,x
+    lda ob_yl,x
+    sta ob_by_l,x
+    lda ob_yh,x
+    sta ob_by_h,x
+@ar_chk_wake:
+    lda ob_t2,x
+    bne @ar_wake_wait
+    lda ob_var,x
+    cmp #2
+    beq @ar_start_wake
+    lda #96
+    ldy #48
+    jsr rel_box_le
+    bcc @ar_ret0
+@ar_start_wake:
+    lda #16                     ; arcade $B542: 16F wake-up delay
+    sta ob_t2,x
+    rts
+@ar_wake_wait:
+    dec ob_t2,x
+    bne @ar_ret0
+    lda #2                      ; HP 3 (3 hits to kill)
+    sta ob_hp,x
+    lda #ofl_shootable | ofl_harmful
+    sta ob_flags,x
+    lda #0
+    sta ob_aux,x
+    lda #90
+    sta ob_t0,x
+    lda #72
+    sta ob_t1,x
+    lda #10                     ; fly timer (ticked every 8F: 10..40)
+    sta ob_aux2,x
+    jmp @ar_to_walk
+@ar_ret0:
+    rts
+
+@ar_not0:
+    cmp #1
+    beq @ar_walk
+    cmp #2
+    bne :+
+    jmp @ar_fly
+:
+    cmp #3
+    bne :+
+    jmp @ar_shoot
+:
+    cmp #4
+    bne :+
+    jmp @ar_space
+:
+    cmp #5
+    bne :+
+    jmp @ar_dodge
+:
+    jmp @ar_swoop
+
+@ar_walk:
+    jsr @ar_threat
+    bcc :+
+    jmp @ar_start_dodge
+:
+    jsr face_player
+    lda #$cd                    ; 0.80 px/F (arcade $B64C)
+    ldy #0
+    jsr set_vx_dir
+    jsr move
+    dec ob_t0,x
+    bne @ar_chk_rush
+    lda #0
+    sta ob_step,x               ; return to walk after shoot
+    jmp @ar_start_shoot
+@ar_chk_rush:
+    dec ob_t1,x
+    bne @ar_chk_fly
+    jmp @ar_rush_due
+@ar_chk_fly:
+    lda rs_frame
+    and #7
+    bne @ar_chk_dist
+    dec ob_aux2,x
+    bne @ar_chk_dist
+    lda ob_aux,x
+    and #3
+    tay
+    lda @ar_fly_t,y
+    sta ob_aux2,x
+    jmp @ar_go_fly
+@ar_chk_dist:
+    jsr rel_player
+    lda oz_dx+1
+    bpl :+
+    lda #0
+    sec
+    sbc oz_dx
+    tay
+    lda #0
+    sbc oz_dx+1
+    jmp :++
+:
+    ldy oz_dx
+    lda oz_dx+1
+:
+    bne @ar_go_fly
+    cpy #48
+    bcc @ar_go_space
+    cpy #113
+    bcc @ar_w_ret
+@ar_go_space:
+    lda #4
+    sta ob_state,x
+    jsr rng
+    and #15
+    clc
+    adc #7
+    sta ob_t2,x
+    cpy #81
+    bcs @ar_sp_in
+    lda ob_dir,x
+    eor #1
+    sta ob_step,x
+    rts
+@ar_sp_in:
+    lda ob_dir,x
+    sta ob_step,x
+@ar_w_ret:
+    rts
+
+@ar_go_fly:
+    lda #2
+    sta ob_state,x
+    lda #0
+    sta ob_step,x
+    lda #21
+    sta ob_t2,x
+    jsr face_player
+    lda #$c0                    ; 1.75 px/F simultaneously with rise (arcade $B89F)
+    ldy #1
+    jsr set_vx_dir
+    lda #6
+    sta ob_vyi,x
+    lda #$40
+    sta ob_vyf,x
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+
+@ar_fly:
+    lda ob_step,x
+    bne @arf_not0
+    jsr move
+    ; 21F sine-eased lift (~68 px, matches arcade $B8A7 56..88 px).
+    lda ob_vyf,x
+    sec
+    sbc #$50
+    sta ob_vyf,x
+    bcs :+
+    dec ob_vyi,x
+:
+    dec ob_t2,x
+    beq @ar_resume_fly
+    rts
+@ar_resume_fly:
+    lda #2
+    sta ob_state,x
+    lda #1
+    sta ob_step,x
+    lda #160
+    sta ob_t2,x
+    lda #0
+    sta ob_vyi,x
+    sta ob_vyf,x
+    lda #$c0                    ; 1.75 px/F
+    ldy #1
+    jsr set_vx_dir
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+@arf_not0:
+    cmp #1
+    bne @arf_not1
+    jsr move
+    ; Tick Fire & Rush timers while gliding (arcade $B8EF/$B91B).
+    dec ob_t0,x
+    bne :+
+    lda #1
+    sta ob_step,x
+    jmp @ar_start_shoot
+:
+    dec ob_t1,x
+    bne :+
+    jmp @ar_rush_due
+:
+    dec ob_t2,x
+    beq @arf_pause
+    ; Stop 80 px past player.
+    jsr rel_player
+    lda oz_dx+1
+    bpl @arf_dx_pos
+    lda #0
+    sec
+    sbc oz_dx
+    cmp #80
+    bcc @arf_ret
+    lda ob_dir,x
+    bne @arf_ret                ; flying left (1): player left means not past yet
+    beq @arf_pause
+@arf_dx_pos:
+    bne @arf_chk_r
+    lda oz_dx
+    cmp #80
+    bcc @arf_ret
+@arf_chk_r:
+    lda ob_dir,x
+    beq @arf_ret                ; flying right (0): player right means not past yet
+@arf_pause:
+    lda #2
+    sta ob_step,x
+    lda #5                      ; arcade $B932: 5F pause before descent
+    sta ob_t2,x
+    lda #0
+    sta ob_vxi,x
+    sta ob_vxf,x
+    rts
+@arf_not1:
+    cmp #2
+    bne @arf_desc
+    dec ob_t2,x
+    bne @arf_ret
+    lda #3
+    sta ob_step,x
+    lda #32
+    sta ob_t2,x
+    rts
+@arf_desc:
+    lda #0
+    sta ob_vxi,x
+    sta ob_vxf,x
+    lda #$fc                    ; -4.0 px/F fast descent (arcade $B964)
+    sta ob_vyi,x
+    lda #0
+    sta ob_vyf,x
+    jsr move
+    jsr ar_on_ground_b49
+    bcs @arf_land
+    dec ob_t2,x
+    bne @arf_ret
+@arf_land:
+    jsr ar_snap_ground_b49
+    jmp @ar_to_walk
+@arf_ret:
+    rts
+
+@ar_start_shoot:
+    lda #3
+    sta ob_state,x
+    lda #12                     ; 6F windup + 6F recovery (arcade $B9A4)
+    sta ob_t2,x
+    lda #0
+    sta ob_vxi,x
+    sta ob_vxf,x
+    sta ob_vyi,x
+    sta ob_vyf,x
+    lda #<rf_4C53
+    ldy #>rf_4C53
+    jmp set_anim
+
+@ar_shoot:
+    dec ob_t2,x
+    lda ob_t2,x
+    cmp #6
+    bne :+
+    lda #0
+    jmp fire_shot
+:
+    cmp #0
+    bne @arf_ret
+    lda ob_aux,x
+    and #7
+    tay
+    lda @ar_fire_t,y
+    sta ob_t0,x
+    inc ob_aux,x
+    lda ob_step,x
+    beq @ar_to_walk_j
+    cmp #2
+    beq @ar_resume_hover
+    jmp @ar_resume_fly
+@ar_to_walk_j:
+    jmp @ar_to_walk
+
+@ar_space:
+    jsr @ar_threat
+    bcc :+
+    jmp @ar_start_dodge
+:
+    lda ob_dir,x
+    pha
+    lda ob_step,x
+    sta ob_dir,x
+    lda #$20                    ; 2.125 px/F (arcade $BA80)
+    ldy #2
+    jsr set_vx_dir
+    pla
+    sta ob_dir,x
+    jsr move
+    dec ob_t0,x
+    bne :+
+    lda #0
+    sta ob_step,x
+    jmp @ar_start_shoot
+:
+    dec ob_t2,x
+    beq :+
+    rts
+:
+    jmp @ar_to_walk
+
+@ar_start_dodge:
+    lda #5
+    sta ob_state,x
+    lda #0
+    sta ob_step,x
+    sta ob_vxi,x
+    sta ob_vxf,x
+    lda #21                     ; 21F pure vertical rise (~68 px, arcade $BB53)
+    sta ob_t2,x
+    lda #6
+    sta ob_vyi,x
+    lda #$40
+    sta ob_vyf,x
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+
+@ar_resume_hover:
+    lda #5
+    sta ob_state,x
+    lda #1
+    sta ob_step,x
+    lda #48
+    sta ob_t2,x
+    lda #0
+    sta ob_vyi,x
+    sta ob_vyf,x
+    jsr face_player
+    lda #$20                    ; 1.125 px/F horizontal hover drift (arcade $BBBF)
+    ldy #1
+    jsr set_vx_dir
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+
+@ar_dodge:
+    lda ob_step,x
+    bne @ard_not0
+    jsr move
+    lda ob_vyf,x
+    sec
+    sbc #$50
+    sta ob_vyf,x
+    bcs :+
+    dec ob_vyi,x
+:
+    dec ob_t2,x
+    bne @ard_ret
+    jmp @ar_resume_hover
+@ard_not0:
+    cmp #1
+    beq @ard_hover
+    jmp @arf_desc
+@ard_hover:
+    jsr move
+    ; Tick Fire & Rush timers while hovering (arcade $BB7A).
+    dec ob_t0,x
+    bne :+
+    lda #2
+    sta ob_step,x
+    jmp @ar_start_shoot
+:
+    dec ob_t1,x
+    bne :+
+    jmp @ar_rush_due
+:
+    dec ob_t2,x
+    bne @ard_ret
+    lda #2
+    sta ob_step,x
+    lda #32
+    sta ob_t2,x
+@ard_ret:
+    rts
+
+@ar_rush_due:
+    lda ob_aux,x
+    and #7
+    tay
+    lda @ar_rush_t,y
+    sta ob_t1,x
+    inc ob_aux,x
+    jsr face_player
+    jsr rel_player
+    lda oz_dy+1
+    bmi @ar_level_rush
+    bne @ar_check_swoop
+    lda oz_dy
+    cmp #17
+    bcc @ar_level_rush
+@ar_check_swoop:
+    ; Arcade $BC2E: abort swoop to hover if |dx| >= 128 px!
+    lda oz_dx+1
+    bpl @ar_sw_pos
+    cmp #$ff
+    bne @ar_sw_abort
+    lda oz_dx
+    cmp #$81
+    bcc @ar_sw_abort
+    bcs @ar_sw_go
+@ar_sw_pos:
+    bne @ar_sw_abort
+    lda oz_dx
+    cmp #128
+    bcc @ar_sw_go
+@ar_sw_abort:
+    jmp @ar_resume_hover
+@ar_sw_go:
+    ; 43F dive toward (playerX, playerY), then 43F climb -> hover (v = d * 6 / 256).
+    lda #6
+    sta ob_state,x
+    lda #1
+    sta ob_step,x
+    lda #43
+    sta ob_t2,x
+    lda oz_dx
+    ldy oz_dx+1
+    jsr @ar_mul6
+    sta ob_vxi,x
+    lda oz_t0
+    sta ob_vxf,x
+    lda #0
+    sec
+    sbc oz_dy
+    pha
+    lda #0
+    sbc oz_dy+1
+    tay
+    pla
+    jsr @ar_mul6
+    sta ob_vyi,x
+    lda oz_t0
+    sta ob_vyf,x
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+@ar_level_rush:
+    lda #6
+    sta ob_state,x
+    lda #0
+    sta ob_step,x
+    lda #120
+    sta ob_t2,x
+    lda #$20                    ; 2.125 px/F level rush (arcade $BD08)
+    ldy #2
+    jsr set_vx_dir
+    lda #0
+    sta ob_vyi,x
+    sta ob_vyf,x
+    lda #<rf_4DFF
+    ldy #>rf_4DFF
+    jmp set_anim
+
+@ar_swoop:
+    jsr move
+    lda ob_step,x
+    bne @ars_arc
+    ; Level rush: stop 64 px past player.
+    dec ob_t2,x
+    beq @ars_lvl_done
+    jsr rel_player
+    lda oz_dx+1
+    bpl @ars_l_pos
+    lda #0
+    sec
+    sbc oz_dx
+    cmp #64
+    bcc @ars_ret
+    lda ob_dir,x
+    bne @ars_ret
+    beq @ars_lvl_done
+@ars_l_pos:
+    bne @ars_l_chk
+    lda oz_dx
+    cmp #64
+    bcc @ars_ret
+@ars_l_chk:
+    lda ob_dir,x
+    beq @ars_ret
+@ars_lvl_done:
+    jsr ar_on_ground_b49
+    bcs @ar_to_walk
+    lda #5
+    sta ob_state,x
+    lda #2
+    sta ob_step,x
+    lda #32
+    sta ob_t2,x
+    rts
+@ars_arc:
+    dec ob_t2,x
+    bne @ars_ret
+    cmp #1
+    bne @ars_up_done
+    ; Switch from 43F dive to 43F climb (negate vy, keep vx).
+    lda #2
+    sta ob_step,x
+    lda #43
+    sta ob_t2,x
+    lda #0
+    sec
+    sbc ob_vyf,x
+    sta ob_vyf,x
+    lda #0
+    sbc ob_vyi,x
+    sta ob_vyi,x
+    rts
+@ars_up_done:
+    jmp @ar_resume_hover
+@ar_to_walk:
+    lda #1
+    sta ob_state,x
+    lda #0
+    sta ob_vyi,x
+    sta ob_vyf,x
+    lda #<rf_4DA7
+    ldy #>rf_4DA7
+    jmp set_anim
+@ars_ret:
+    rts
+
+; Arcade $B6E9 shot threat check: requires |enemyX - playerX| > 84 px and an active shot
+; within ±24 px Y and 64 px X heading toward Arremer.
+@ar_threat:
+    jsr rel_player
+    lda oz_dx+1
+    bpl @at_dxp
+    cmp #$ff
+    bne @at_far
+    lda #0
+    sec
+    sbc oz_dx
+    cmp #85
+    bcs @at_far
+    clc
+    rts
+@at_dxp:
+    bne @at_far
+    lda oz_dx
+    cmp #85
+    bcs @at_far
+    clc
+    rts
+@at_far:
+    lda #ap_max_shots - 1
+    sta oz_t3
+@at_loop:
+    ldy oz_t3
+    lda ps_active,y
+    beq @at_nx
+    cmp #ap_shot_spent
+    beq @at_nx
+    ; Check Y within ±24 px of Arremer's middle: fc_y_arremer = 482 - (ob_yh:ob_yl).
+    lda #<482
+    sec
+    sbc ob_yl,x
+    sta oz_t0
+    lda #>482
+    sbc ob_yh,x
+    sta oz_t1
+    lda ps_y,y
+    sec
+    sbc oz_t0
+    sta oz_t0
+    lda ps_y_hi,y
+    sbc oz_t1
+    sta oz_t1
+    lda oz_t0
+    clc
+    adc #24
+    sta oz_t0
+    lda oz_t1
+    adc #0
+    bne @at_nx
+    lda oz_t0
+    cmp #48
+    bcs @at_nx
+    ; Check X within 64 px and moving toward Arremer.
+    lda ps_x_lo,y
+    sec
+    sbc ob_xl,x
+    sta oz_t0
+    lda ps_x_hi,y
+    sbc ob_xh,x
+    sta oz_t1
+    lda ps_vx,y
+    beq @at_nx
+    eor oz_t1
+    bpl @at_nx
+    lda oz_t1
+    bpl :+
+    lda oz_t0
+    eor #$ff
+    clc
+    adc #1
+    sta oz_t0
+    lda oz_t1
+    eor #$ff
+    adc #0
+    sta oz_t1
+:
+    lda oz_t1
+    bne @at_nx
+    lda oz_t0
+    cmp #64
+    bcs @at_nx
+    sec
+    rts
+@at_nx:
+    dec oz_t3
+    bpl @at_loop
+@at_no:
+    clc
+    rts
+
+@ar_mul6:
+    sta oz_t0
+    sty oz_t1
+    asl oz_t0
+    rol oz_t1
+    lda oz_t0
+    sta oz_t2
+    lda oz_t1
+    sta oz_t3
+    asl oz_t0
+    rol oz_t1
+    lda oz_t0
+    clc
+    adc oz_t2
+    sta oz_t0
+    lda oz_t1
+    adc oz_t3
+    rts
+
+@ar_fire_t: .byte 90, 100, 220, 130, 160, 180, 200, 120
+@ar_rush_t: .byte 72, 136, 85, 92, 108, 144, 70, 49
+@ar_fly_t:  .byte 10, 20, 30, 40
+
 
 .endscope

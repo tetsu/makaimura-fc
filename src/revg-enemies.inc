@@ -2877,9 +2877,10 @@ oz_arremer_flyt: .byte 10, 20, 30, 40, 50, 60
 ; By the power stage: fly 1.75 / 2.0, distance 2.13 / 2.25, dodge 1.13 / 1.38, rush
 ; 2.13 / 2.38 px (8.8).
 oz_arremer_fly_v:   .byte $c0, $00
-oz_arremer_dist_v:  .byte $22, $40
-oz_arremer_dodge_v: .byte $21, $61
-oz_arremer_rush_v:  .byte $22, $61
+oz_arremer_dist_v:  .byte $20, $40
+oz_arremer_dodge_v: .byte $20, $60
+oz_arremer_rush_v:  .byte $20, $60
+oz_arremer_dth:     .byte 85, 77
 
 oz_arremer:
     lda ob_state,x
@@ -3041,24 +3042,16 @@ oz_arremer_walk_anim:
     jmp oz_anim_lr
 
 ; C set when a player shot is within 64 px on the player's side of it and near its
-; height (the shot's FC Y within 24 px of 12 px above its feet).
+; height (arcade $B742: |dx| > 84 stage 0, > 76 stage 1).
 oz_arremer_threat:
-    lda ob_yl,x
-; A = the Y to measure the shot's height against (the ground while floating, so that it
-; stays up until the shot has gone by).
-oz_arremer_threat_at:
-    pha
     jsr oz_rel_player
     jsr oz_abs_d
-    sta oz_t3
-    pla
-    sta oz_t2
-    lda oz_t3
-    cmp #32
-    bcc @no                     ; close to the player: no dodging
+    ldy ob_var,x
+    cmp oz_arremer_dth,y
+    bcc @no
     lda #254 - 12
     sec
-    sbc oz_t2
+    sbc ob_yl,x
     sta oz_t2                   ; FC Y of its middle (feet 254 - Y, 12 up)
     ldy #ap_max_shots - 1
 @shot:
@@ -3160,9 +3153,13 @@ oz_arremer_shoot:
     lda oz_arremer_fire,y
     sta ob_t0,x
     lda ob_step,x
-    beq :+
-    jmp oz_arremer_resume_fly
+    beq @back_walk
+    cmp #2
+    bne :+
+    jmp oz_arremer_resume_hover
 :
+    jmp oz_arremer_resume_fly
+@back_walk:
     jmp oz_arremer_walk
 @out:
     rts
@@ -3171,21 +3168,17 @@ oz_arremer_shoot:
 oz_arremer_takeoff:
     lda #4
     sta ob_state,x
+    jsr oz_face_player
+    jsr oz_arremer_fly_speed
+oz_arremer_set_rise:
     lda #0
     sta ob_step,x
     lda #21
     sta ob_t2,x
-    jsr oz_face_player
-    jsr oz_arremer_fly_speed
-    jsr oz_random
-    and #$7f
+    lda #$40
     sta ob_vyf,x
     lda #6
     sta ob_vyi,x
-    jsr oz_random
-    bpl :+
-    inc ob_vyi,x
-:
 oz_arremer_fly_anim:
     lda #<rf_4E09
     ldy #>rf_4E09
@@ -3195,11 +3188,7 @@ oz_arremer_fly_anim:
     ldy #>rf_4DFF
     jmp oz_anim_lr
 
-oz_arremer_fly:
-    jsr ob_move
-    lda ob_step,x
-    bne @glide
-    ; Ease out of the initial lift to a level glide after 21 frames.
+oz_arremer_decel:
     lda ob_vyf,x
     sec
     sbc #$50
@@ -3207,6 +3196,13 @@ oz_arremer_fly:
     bcs :+
     dec ob_vyi,x
 :
+    rts
+
+oz_arremer_fly:
+    jsr ob_move
+    lda ob_step,x
+    bne @glide
+    jsr oz_arremer_decel
     dec ob_t2,x
     bne @out
     inc ob_step,x
@@ -3319,11 +3315,7 @@ oz_arremer_start_distance:
     sta ob_state,x
     jsr oz_random
     and #15
-    sta oz_t0
-    jsr oz_random
-    and #3
     clc
-    adc oz_t0
     adc #7
     sta ob_t2,x
     jsr oz_face_player
@@ -3359,49 +3351,54 @@ oz_arremer_distance:
 @out:
     rts
 
-; --- Dodge, then dive back at a nearby player below. ---
+; --- Dodge ($0105): 21F vertical rise (~68 px, 0 VX), then hover up to 48F ---
+; drifting horizontally at 1.125/1.375 px/F while ticking Fire & Rush timers.
 oz_arremer_start_dodge:
     lda #7
     sta ob_state,x
-    lda #0
-    sta ob_step,x
-    lda #21
-    sta ob_t2,x
     jsr ob_stop
+    jmp oz_arremer_set_rise
+
+oz_arremer_resume_hover:
+    lda #7
+    sta ob_state,x
+    lda #1
+    sta ob_step,x
+    lda #48
+    sta ob_t2,x
+    lda #0
+    sta ob_vyf,x
+    sta ob_vyi,x
+    jsr oz_face_player
     ldy ob_var,x
     lda oz_arremer_dodge_v,y
-    sta ob_vyf,x
-    lda #1
-    sta ob_vyi,x
+    ldy #1                      ; arcade $BBBF: 1.125 / 1.375 px/F horizontal hover drift
+    jsr ob_set_vx_dir
     jmp oz_arremer_fly_anim
 
 oz_arremer_dodge:
+    lda ob_flash,x
+    bne @out
     jsr ob_move
+    lda ob_step,x
+    bne @hover
+    jsr oz_arremer_decel
     dec ob_t2,x
-    bne @check_shot
-    lda ob_step,x
-    bne @counter
-    inc ob_step,x
-    lda #64
-    sta ob_t2,x
-    jmp ob_stop
-@check_shot:
-    lda ob_step,x
-    beq @out
-    lda ob_by_l,x
-    jsr oz_arremer_threat_at     ; Wait while the incoming shot is still underneath.
-    bcs @out
-@counter:
-    jsr oz_rel_player
-    jsr oz_abs_d
-    cmp #113
-    bcs @land
-    lda oz_dy+1
-    bmi @land
-    cpy #17
-    bcc @land
-    jmp oz_arremer_start_rush
-@land:
+    bne @out
+    jmp oz_arremer_resume_hover
+@hover:
+    dec ob_t0,x
+    bne :+
+    lda #2                      ; return to hover after shoot
+    sta ob_step,x
+    jmp oz_arremer_start_shoot
+:
+    dec ob_t1,x
+    bne :+
+    jmp oz_arremer_rush_due
+:
+    dec ob_t2,x
+    bne @out
     jmp oz_arremer_start_down
 @out:
     rts
@@ -3433,8 +3430,12 @@ oz_arremer_start_rush:
     jsr ob_set_vx_dir
     jmp oz_arremer_fly_anim
 @swoop:
-    ; Higher: down to where the player is in about 43 frames, then up as far on the
-    ; other side (v = d x 6 / 256).
+    ; Arcade $BC2E: abort swoop to dodge hover if |dx| >= 128 px!
+    cmp #128
+    bcc @swoop_go
+    jmp oz_arremer_resume_hover
+@swoop_go:
+    ; Higher: down to where the player is in 43 frames, then climb up on the other side.
     lda #9
     sta ob_state,x
     lda #0
@@ -3526,7 +3527,7 @@ oz_arremer_swoop:
 @out:
     rts
 @up_done:
-    jmp oz_arremer_start_down
+    jmp oz_arremer_resume_hover
 
 ; --- powering up ($0104): 80 frames blinking, non-colliding ---
 oz_arremer_start_power:

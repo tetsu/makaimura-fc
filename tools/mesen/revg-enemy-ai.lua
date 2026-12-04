@@ -148,7 +148,11 @@ emu.addEventCallback(function()
     elseif phase == "s1_arremer_outgoing" then
         if not check(read(OB_STATE + arremerSlot) == 2, "a shot moving away should not trigger a dodge") then return end
         local x = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
+        -- Place Arthur > 84 px away (arcade $B742 dodge threshold) and arm rush timer for hover swoop.
+        local px = x - 96
+        write(PLAYER_X, px & 255); write(PLAYER_X + 1, px >> 8)
         write(OB_STATE + arremerSlot, 6)
+        write(OB_T1 + arremerSlot, 6)
         write(OB_T2 + arremerSlot, 18)
         setLance(x - 46, 4)
         phaseFrame = frame
@@ -158,12 +162,15 @@ emu.addEventCallback(function()
         if frame == phaseFrame + 1 then
             if not check(read(OB_STATE + arremerSlot) == 7, "Red Arremer should dodge an incoming shot while spacing") then return end
             write(PS_ACTIVE, 0)
+        elseif frame == phaseFrame + 21 then
+            if not check(read(OB_YL + arremerSlot) >= 110,
+                string.format("Red Arremer dodge rise too low (y=%d, expected >= 110)", read(OB_YL + arremerSlot))) then return end
         elseif read(OB_STATE + arremerSlot) == 9 then
             arremerDiveX = read(OB_XL + arremerSlot) + 256 * read(OB_XH + arremerSlot)
             arremerDiveY = read(OB_YL + arremerSlot)
             phaseFrame = frame
             phase = "s1_arremer_counter"
-        elseif not check(frame - phaseFrame < 34, "Red Arremer did not counter after the dodge") then return end
+        elseif not check(frame - phaseFrame < 45, "Red Arremer did not swoop from hover after dodge") then return end
     elseif phase == "s1_arremer_counter" then
         write(AP_INVULN, 20)
         if frame == phaseFrame + 12 then
@@ -171,6 +178,9 @@ emu.addEventCallback(function()
             local y = read(OB_YL + arremerSlot)
             if not check(read(OB_STATE + arremerSlot) == 9 and x < arremerDiveX and y < arremerDiveY,
                 "Red Arremer should dive toward Arthur after dodging") then return end
+        elseif read(OB_STATE + arremerSlot) == 7 then
+            -- Arcade swoop returns to hover ($0503); fast-forward hover timer to land.
+            write(OB_T2 + arremerSlot, 1)
         elseif read(OB_STATE + arremerSlot) == 2 then
             if not check(read(OB_HP + arremerSlot) == 2, "Red Arremer should retain its three-hit HP") then return end
             write(OB_AUX + arremerSlot, 1)
@@ -178,7 +188,7 @@ emu.addEventCallback(function()
             write(OB_T1 + arremerSlot, 90)
             phaseFrame = frame
             phase = "s1_arremer_takeoff"
-        elseif not check(frame - phaseFrame < 120, "Red Arremer did not land after its dive") then return end
+        elseif not check(frame - phaseFrame < 140, "Red Arremer did not land after its dive") then return end
     elseif phase == "s1_arremer_takeoff" then
         write(AP_INVULN, 20)
         if read(OB_STATE + arremerSlot) == 4 then
