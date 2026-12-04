@@ -217,7 +217,7 @@ ap_pad_next: .res 1
 ap_pad: .res 1                  ; arcade $004B
 ap_pressed: .res 1              ; arcade $004B & ~$004C
 ; The shot follows the arcade too (game build): ap_shoot_lock is $052A, the pose timer.
-ap_shot_phase: .res 1           ; 0 = not set up, 1 = active; with bit 7 set, low bits hold the last eligible pose timer
+ap_shot_phase: .res 1           ; 0 = not set up, 1 = active; with bit 7 set, a remembered B press, low bits = updates left
 ps_x_frac: .res ap_max_shots    ; kept when a slot is reused, as in the arcade
 ps_start_lo: .res ap_max_shots  ; X where the shot was thrown, for its range
 ps_start_hi: .res ap_max_shots
@@ -879,6 +879,7 @@ ap_update_frame:
     sta ap_pad
     sta ap_pressed
     sta ap_air_dir
+    jsr ap_forget_shot_press    ; no throw from an earlier press during the clear
     jsr ap_step_air
     jsr ap_follow_camera
     jmp submit_frame
@@ -1575,8 +1576,7 @@ ap_step_ground_revg:
     beq @crouch_on
     sta player_left
     lda #0
-    sta ap_shoot_lock
-    sta ap_shot_phase
+    sta ap_shoot_lock           ; a remembered shot press stays (ap_shot_phase)
     beq @crouch_on
 @release:
     jsr ap_crouch_release       ; $902A
@@ -1627,6 +1627,7 @@ ap_revg_stick:
     sta ap_stick
     lda #ap_state_ladder
     sta ap_state
+    jsr ap_forget_shot_press    ; no shot on a ladder, which does not age the press
     lda #0
     sta ap_crouch
     sta ap_shoot_lock
@@ -1680,6 +1681,7 @@ ap_revg_stick:
     jsr ap_add_player_y
     lda #ap_state_ladder
     sta ap_state
+    jsr ap_forget_shot_press
     lda #0
     sta ap_crouch
     sta ap_move_dir
@@ -1818,8 +1820,7 @@ ap_crouch_release:
     beq @done
     sta player_left
     lda #0
-    sta ap_shoot_lock
-    sta ap_shot_phase
+    sta ap_shoot_lock           ; a remembered shot press stays (ap_shot_phase)
 @done:
     rts
 
@@ -3303,24 +3304,34 @@ ap_dagger_range = 197           ; $9C55
 ap_shot_ready = 5               ; pose time remaining when another throw is allowed
 ap_shot_buffer_frames = 4
 
+; Forget a remembered shot press (bit 7 of ap_shot_phase) where ap_shot_pose does not
+; run to age it: on the ladder and in the clear sequence.
+ap_forget_shot_press:
+    lda ap_shot_phase
+    bpl :+
+    lda #1
+    sta ap_shot_phase
+:
+    rts
+
 ; $8F71, called by the player update on the ground, crouching and in the air. A press of
 ; the shot button throws when the pose timer is 5 or less; the pose then lasts 15 updates,
-; and walking waits for it to end ($9265). A slightly early press can wait up to four
-; updates for the pose and a free slot. Only an on-time press restarts the pose if full.
+; and walking waits for it to end ($9265). A press that comes too early is remembered for
+; the next four updates and throws as soon as the pose allows it and a slot is free. Left
+; alone the pose still allows one every 10 updates. When a move input cancels the pose
+; (a new direction $9259, landing $9544), the remembered press throws on the next
+; update; the FC crouch turn runs before this and throws in the same update. This is
+; the cancel rapid fire: tap a direction between throws. The jump accept clears $0505
+; ($907B) and the press with it. Only an on-time press restarts the pose if full.
 ap_shot_pose:
     lda ap_shoot_lock
     cmp #ap_shot_ready + 1
     bcc @ready
-    cmp #ap_shot_ready + ap_shot_buffer_frames + 1
-    bcs @pose
     bit ap_pressed              ; V is the new B press
-    bvc @pose
+    bvc @age_buffer
     lda ap_shot_phase
-    beq @pose
-    lda ap_shoot_lock
-    sec
-    sbc #ap_shot_buffer_frames
-    ora #$80
+    beq @pose                   ; not set up: $8F9C restarts the pose below
+    lda #$80 | ap_shot_buffer_frames
     sta ap_shot_phase
     bmi @pose
 @ready:
@@ -3328,11 +3339,6 @@ ap_shot_pose:
     bvs @fire
     lda ap_shot_phase
     bpl @pose
-    and #$7f
-    cmp ap_shoot_lock
-    bcc @buffer_ready
-    bne @expire_buffer
-@buffer_ready:
     lda ap_frog_timer
     ora ap_frog_timer+1
     bne @expire_buffer
@@ -3340,13 +3346,20 @@ ap_shot_pose:
     jsr ap_throw_shot
     bcc @restart_pose
     bit ap_pressed
-    bvc @pose
-@restart_pose:
-    lda #0
-    sta ap_shot_phase
-    beq @pose
+    bvs @restart_pose
+@age_buffer:
+    lda ap_shot_phase
+    bpl @pose
+    dec ap_shot_phase
+    lda ap_shot_phase
+    cmp #$80
+    bne @pose
 @expire_buffer:
     lda #1
+    sta ap_shot_phase
+    bne @pose
+@restart_pose:
+    lda #0
     sta ap_shot_phase
 @pose:
     lda ap_shoot_lock
