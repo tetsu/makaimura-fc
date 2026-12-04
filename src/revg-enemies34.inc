@@ -75,8 +75,8 @@ ok_sx:     .byte  0, 12, 12, 12, 12, 10, 12, 12, 12, 12,  0,  0,  0,  0,  0,  0,
 ok_sylo:   .byte  0,$F0,$F0,$F6,$F8,$F3,$EE,$E8,$F8,$F6,  0,  0,  0,  0,  0,  0,  0,$F3
 ok_syhi:   .byte  0, 12,  8, 10,  8, 13, 10, 24,  8, 10,  0,  0,  0,  0,  0,  0,  0, 13
 ok_px:     .byte  0, 10, 10,  9, 10, 16,  9, 18,  8, 17,  6,  0,  0,  0,  0,  0,  0, 30
-ok_pylo:   .byte  0,$F4,$F8,$F6,$F8,$ED,$ED,$D8,$DE,$F5,$F0,  0,  0,  0,  0,  0,  0,$E2
-ok_pyhi:   .byte  0, 12,  8, 10,  8, 19, 19, 40, 34, 11, 16,  0,  0,  0,  0,  0,  0, 30
+ok_pylo:   .byte  0,$F4,$F8,$F6,$F8,$ED,$ED,$D8,$DE,$F5,$F6,  0,  0,  0,  0,  0,  0,$E2
+ok_pyhi:   .byte  0, 12,  8, 10,  8, 19, 19, 40, 34, 11, 10,  0,  0,  0,  0,  0,  0, 30
 
 ok_upd_lo:
     .byte <ret_rts, <u_pig, <u_bat, <u_devil, <u_flyer, <u_arremer, <u_zombie
@@ -3038,6 +3038,26 @@ u_dragon:
 @dup_free:
     jmp free_slot
 @head_go:
+    ; State 3: post-intro full-body freeze ($D6A5: 32 or 48F while Y <= py+32).
+    lda ob_state,x
+    cmp #3
+    bne @head_move
+    dec ob_t0,x
+    bne @dh_ret_frz
+    lda #1
+    sta ob_state,x
+    lda #8
+    sta ob_aux,x
+    lda #1
+    sta ob_dir,x
+    lda #10
+    sta ob_t0,x
+    lda #0
+    sta ob_by_h,x               ; wave script index
+    jmp @set_head_anim
+@dh_ret_frz:
+    rts
+@head_move:
     ; Step 2.0 px/F velocity via load_vdir(48)
     lda ob_aux,x
     ldy #48
@@ -3058,33 +3078,42 @@ u_dragon:
     sta s34_drg_hy,y
     lda ob_yh,x
     sta s34_drg_hyh,y
-    ; State 0: 60F coiling intro ($D6D1)
+    ; State 0: 6-step arcade coiling intro ($D6D1: 9,15,0,1,7,8 x 10F = 60F) -> 32/48F freeze.
     lda ob_state,x
     bne @dh_active
     lda ob_t0,x
-    and #7
-    bne :+
-    lda ob_aux,x
-    clc
-    adc #1
-    and #15
-    sta ob_aux,x
-:
-    dec ob_t0,x
-    bne @dh_ret0
-    lda #1
-    sta ob_state,x
-    lda #8
-    sta ob_aux,x
-    lda #1
-    sta ob_dir,x
-    lda #16
+    sec
+    sbc #1
     sta ob_t0,x
-    jmp @set_head_anim
+    bne @dh_intro_step
+    lda #3                      ; enter post-intro freeze (32 or 48F)
+    sta ob_state,x
+    jsr rng
+    and #1
+    beq :+
+    lda #48
+    bne @dh_frz_t
+:
+    lda #32
+@dh_frz_t:
+    sta ob_t0,x
+    rts
+@dh_intro_step:
+    ; Map remaining frames (59..1) to intro step index (0..5) every 10F.
+    ldy #0
+@dh_is_lp:
+    cmp #10
+    bcc @dh_is_ok
+    sbc #10
+    iny
+    bne @dh_is_lp
+@dh_is_ok:
+    lda @drg_intro,y
+    sta ob_aux,x
 @dh_ret0:
     rts
 @dh_active:
-    ; Fire mouth animation restore
+    ; Fire mouth / eye-blink animation restore (10F)
     lda ob_t2,x
     beq @no_mouth
     dec ob_t2,x
@@ -3104,7 +3133,7 @@ u_dragon:
     bcc @no_fire
     jsr fire_dragon_flame
     ldx oz_i
-    lda #12
+    lda #10                     ; arcade $D93A: 10F open-mouth timer
     sta ob_t2,x
     lda ob_dir,x
     beq @fm_r
@@ -3118,75 +3147,107 @@ u_dragon:
     jsr set_anim
 @no_fire:
     ldx oz_i
-    ; State 2: smooth curved 48F U-turn (8 steps x 6F)
+    ; State 2: smooth curved 50F U-turn (5 steps x 10F, facing flipped at start per arcade $D7AC)
     lda ob_state,x
     cmp #2
     bne @dh_flight
     dec ob_t0,x
     bne @dh_ret0
-    lda #6
+    lda #10
     sta ob_t0,x
     lda ob_aux,x
     clc
-    adc ob_by_l,x               ; +1 or -1 ($FF)
+    adc ob_by_l,x               ; +2 or -2 ($FE)
     and #15
     sta ob_aux,x
     dec ob_step,x
-    lda ob_step,x
-    cmp #4
-    bne :+
-    lda ob_dir,x
-    eor #1
-    sta ob_dir,x
-    jsr @set_head_anim
-:
-    lda ob_step,x
     bne @dh_ret0
     lda #1
     sta ob_state,x
-    lda #16
+    lda #10
     sta ob_t0,x
     rts
 @dh_flight:
-    ; Check horizontal turn-around at camera edges [cam+28, cam+228] -> curved U-turn!
+    ; Arcade $D7AC: U-turn when Dragon has passed player by >= 94 px (or screen edge [cam+24, cam+232]).
+    ; Note: calc_dx_player computes oz_dx = ob_x - player_x (Dragon minus Player).
+    jsr calc_dx_player
+    lda ob_dir,x
+    beq @chk_pass_r
+    ; Heading left (dir=1): passed player when Dragon is left of player (oz_dx <= -94)
+    lda oz_dx+1
+    bpl @chk_edge
+    cmp #$ff
+    bne @go_utr
+    lda oz_dx
+    cmp #(256 - 94)
+    bcc @go_utr
+    bcs @chk_edge
+@chk_pass_r:
+    ; Heading right (dir=0): passed player when Dragon is right of player (oz_dx >= +94)
+    lda oz_dx+1
+    bmi @chk_edge
+    bne @go_utl
+    lda oz_dx
+    cmp #94
+    bcs @go_utl
+@chk_edge:
     lda ob_xl,x
     sec
     sbc camera_low
     sta oz_t0
     lda ob_xh,x
     sbc camera_high
-    bmi @start_uturn_r
-    beq :+
-    jmp @start_uturn_l
-:
+    bmi @go_utr
+    bne @go_utl
     lda oz_t0
-    cmp #28
-    bcc @start_uturn_r
-    cmp #228
-    bcc :+
+    cmp #24
+    bcc @go_utr
+    cmp #232
+    bcs @go_utl
+    bcc @chk_steer
+@go_utr:
+    jmp @start_uturn_r
+@go_utl:
     jmp @start_uturn_l
-:
-    ; Steering every 16F: 3/16 player-Y aiming, else gentle wave
+@chk_steer:
+    ; Steering every 10F (arcade $D736): 3/16 player-aimed dive (18/40F), Y-bounds (36F), or wave script.
     dec ob_t0,x
     beq :+
     rts
 :
-    lda #16
+    lda #10
     sta ob_t0,x
+    ; 3/16 aimed dive when player is >= 24 px ahead (arcade $D764).
     jsr rng
     and #15
     cmp #3
-    bcc @dh_aim_y
-    ; Clamp Y within [camy+32, camy+200]
-    lda ob_yl,x
+    bcs @chk_ybounds
+    lda #23
+    jsr abs_dx_le
+    bcs @chk_ybounds
+    lda ob_yl,x                 ; 18F when low, 40F when Y > camY + 96
     sec
     sbc oz_camy
-    cmp #40
-    bcc @steer_up
-    cmp #196
-    bcs @steer_dn
-    jsr rng
-    and #3
+    cmp #96
+    lda #18
+    bcc :+
+    lda #40
+:
+    sta ob_t0,x
+    jmp @dh_aim_y
+@chk_ybounds:
+    ; Arcade $D830: keep Dragon Y in [player_Y, player_Y + 160) with 36F diagonal steering.
+    jsr calc_dy_player
+    lda oz_dy+1
+    bmi @y_steer_up             ; enemyY < playerY -> steer UP for 36F
+    bne @y_steer_dn
+    lda oz_dy
+    cmp #160
+    bcs @y_steer_dn             ; enemyY >= playerY + 160 -> steer DOWN for 36F
+    ; Sinusoidal wave script (8-step loop x 10F).
+    inc ob_by_h,x
+    lda ob_by_h,x
+    and #7
     tay
     lda ob_dir,x
     beq @wave_r
@@ -3197,6 +3258,14 @@ u_dragon:
     lda @drg_r_dirs,y
     sta ob_aux,x
     rts
+@y_steer_up:
+    lda #36
+    sta ob_t0,x
+    bne @steer_up
+@y_steer_dn:
+    lda #36
+    sta ob_t0,x
+    bne @steer_dn
 @dh_aim_y:
     jsr calc_dy_player
     lda oz_dy+1
@@ -3223,17 +3292,20 @@ u_dragon:
 @start_uturn_r:
     lda ob_dir,x
     beq @dh_ret1                ; already heading right
+    lda #0                      ; flip facing immediately (arcade $D7D0)
+    sta ob_dir,x
+    jsr @set_head_anim
     lda #2
     sta ob_state,x
-    lda #8                      ; 8 steps of +-1 -> 180 deg curve
+    lda #4                      ; 4 steps of +-2 -> 180 deg curve (50F total)
     sta ob_step,x
-    lda #6
+    lda #10
     sta ob_t0,x
-    lda #1                      ; CW if low, CCW if high
+    lda #2                      ; CW if low, CCW if high
     ldy ob_yl,x
     cpy #128
     bcc :+
-    lda #$ff
+    lda #$fe
 :
     sta ob_by_l,x
 @dh_ret1:
@@ -3241,17 +3313,20 @@ u_dragon:
 @start_uturn_l:
     lda ob_dir,x
     bne @dh_ret1                ; already heading left
+    lda #1                      ; flip facing immediately (arcade $D7D0)
+    sta ob_dir,x
+    jsr @set_head_anim
     lda #2
     sta ob_state,x
-    lda #8
+    lda #4
     sta ob_step,x
-    lda #6
+    lda #10
     sta ob_t0,x
-    lda #$ff
+    lda #$fe
     ldy ob_yl,x
     cpy #128
     bcc :+
-    lda #1
+    lda #2
 :
     sta ob_by_l,x
     rts
@@ -3265,8 +3340,9 @@ u_dragon:
     lda #<rf_5344
     ldy #>rf_5344
     jmp set_anim
-@drg_l_dirs: .byte 7, 8, 9, 8
-@drg_r_dirs: .byte 15, 0, 1, 0
+@drg_intro:  .byte 8, 7, 1, 0, 15, 9
+@drg_l_dirs: .byte 7, 8, 9, 9, 8, 7, 7, 8
+@drg_r_dirs: .byte 15, 0, 1, 1, 0, 15, 15, 0
 
 ; 10. Magician ($07, Stage 3 Section 2 rocks, Arcade $C256):
 ;     State 0: blink in 60F (invulnerable); State 1: wait 20F & cast frog spell (1.5 px/F);
@@ -4983,8 +5059,8 @@ shot_check:
     sta ob_t0,x
     lda #3                      ; var 3 = spawn Boss Key after 1000 popup
     sta ob_var,x
-    lda #<rf_5C7A
-    ldy #>rf_5C7A
+    lda #<rf_5CDE
+    ldy #>rf_5CDE
     jsr set_anim
     lda #snd_se_boss_die
     jsr call_bank8_play_se

@@ -247,7 +247,8 @@ emu.addEventCallback(function()
         local cnt, _, sx = countBossOam(sidx, 40)
         if cnt < satMinOam then satMinOam = cnt end
         satFrames = satFrames + 1
-        if not check(cnt >= 12, string.format(
+        -- Spread-wing float pose = 12+ OAM, folded-wing guard pose (rf_4EA9) = 10 OAM.
+        if not check(cnt >= 10, string.format(
             "Stage 5 Satan dropped pieces (oam=%d, sx=%d, obsFrame=%d)", cnt, sx, satFrames)) then return end
         if satFrames >= 60 then
             write(AP_WEAPON, WPN_CROSS)

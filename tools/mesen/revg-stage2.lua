@@ -260,7 +260,7 @@ emu.addEventCallback(function()
             phase = "s2_boss"
         end
     elseif phase == "s2_boss" then
-        write(AP_ARMOR, 2)
+        write(AP_ARMOR, 2); write(0x6012, 20)
         if frame == phaseFrame + 2 then
             local t1, t2 = read(0x603f), read(0x6040)
             local px1 = read(0x6043) + 256 * read(0x6047)

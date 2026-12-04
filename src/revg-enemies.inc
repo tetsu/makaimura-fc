@@ -3366,9 +3366,7 @@ oz_arremer_resume_hover:
     sta ob_step,x
     lda #48
     sta ob_t2,x
-    lda #0
-    sta ob_vyf,x
-    sta ob_vyi,x
+    jsr ob_stop
     jsr oz_face_player
     ldy ob_var,x
     lda oz_arremer_dodge_v,y
@@ -3621,23 +3619,16 @@ oz_unicorn:
 @clamp_ok:
     rts
 @active_step:
-    cmp #2
-    bne :+
-    jmp oz_unicorn_walking
-:
-    cmp #3
-    bne :+
-    jmp oz_unicorn_jump
-:
-    cmp #4
-    bne :+
-    jmp oz_unicorn_charge
-:
-    cmp #6
-    bne :+
-    jmp oz_unicorn_aim_walk
-:
-    jmp oz_unicorn_aim
+    asl a
+    tay
+    lda @uni_st-3,y
+    pha
+    lda @uni_st-4,y
+    pha
+    rts
+@uni_st:
+    .word oz_unicorn_walking-1, oz_unicorn_jump-1, oz_unicorn_charge-1
+    .word oz_unicorn_aim-1, oz_unicorn_aim_walk-1
 
 oz_unicorn_walk:
     lda #2
@@ -3687,7 +3678,7 @@ oz_unicorn_walking:
     lda #40
     sta ob_t0,x
     jsr oz_face_player
-    lda #4
+    lda #8                      ; arcade $4FF9: aim-walk anim (rf_4FFF/rf_502D)
     bne oz_uni_walk_vx
 @no_aim:
     dec ob_t0,x
@@ -3698,16 +3689,16 @@ oz_unicorn_walking:
 @do_leap:
     jmp oz_unicorn_leap
 @do_charge:
-    ; Charge (1.80 px/F to 16 px past player).
+    ; Charge (1.797 px/F = $01CC to 16 px past player, arcade $C910).
     lda #4
     sta ob_state,x
     lda #0
     sta ob_t2,x
     jsr oz_face_player
-    lda #$cd
+    lda #$cc
     ldy #1
     jsr ob_set_vx_dir
-    ldy #8
+    ldy #0                      ; arcade $C94F: walk anim during charge
     jmp oz_uni_anim
 @seg_check:
     ; Arcade $0100/$0104: evaluate distance at each 10-45F segment boundary.
@@ -3737,9 +3728,7 @@ oz_unicorn_walking:
     jsr oz_random
     and #3
     bne @approach_seg
-    lda #1
-    sta ob_step,x
-    jmp ob_stop
+    jmp oz_uni_pause
 @approach_seg:
     jmp oz_unicorn_set_walk_v
 @walk_stomp:
@@ -3747,11 +3736,18 @@ oz_unicorn_walking:
     bne @out                    ; paused: no stomp SFX
     lda ob_t0,x
     and #31                     ; arcade $C5E8: stomp SFX every 32 frames while walking
-    bne @out
-    lda #snd_se_stomp
-    jmp call_bank8_play_se
+    beq oz_stomp_se
 @out:
     rts
+
+oz_stomp_se:
+    lda #snd_se_stomp
+    jmp call_bank8_play_se
+
+oz_uni_pause:
+    lda #1
+    sta ob_step,x
+    jmp ob_stop
 
 oz_uni_seg_t:
     jsr oz_random
@@ -3777,24 +3773,30 @@ oz_unicorn_leap:
     jsr oz_face_player
     lda #6
     jsr oz_uni_jmp_init
-    ; Arcade distance-scaled aimed jump: 0.50 (<64), 1.25 (64..127), 2.00 (>=128).
+    ; Arcade $C7B4 distance-scaled aimed jump VX (0.43, 1.24, 1.43, 2.26 px/F).
     jsr oz_rel_player
     jsr oz_abs_d
-    ldy #0
-    cmp #64
-    bcc @jmp_set_v
-    iny
-    cmp #128
-    bcc @jmp_set_v
-    iny
-@jmp_set_v:
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    cmp #4
+    bcc :+
+    lda #3
+:
+    tay
     lda oz_uni_jxf,y
+    pha
+    lda oz_uni_jxi,y
+    tay
+    pla
     jsr ob_set_vx_dir
     jmp oz_unicorn_leap_anim
 oz_unicorn_back_jump:
-    lda #5
+    lda #6                      ; arcade $C70A: VY = +6.0, VX = ±1.242 ($013E)
     jsr oz_uni_jmp_init
-    lda #$00                    ; 1.0 px/F away from player
+    lda #$3e
     ldy #1
     jsr oz_uni_set_back_vx
 oz_unicorn_leap_anim:
@@ -3825,19 +3827,22 @@ oz_uni_jmp_init:
     sta ob_vyf,x
     sta ob_t2,x
     rts
-oz_uni_jxf: .byte $80, $40, $00
+oz_uni_jxi: .byte 0, 1, 1, 2
+oz_uni_jxf: .byte $6f, $3e, $6e, $42
 
 oz_unicorn_aim_walk:
     jsr oz_fall
     dec ob_t0,x
     bne @aw_out
-    ; Transition to 25-frame stationary aim before firing.
+    ; Transition to 25-frame stationary aim (arcade $507B) before firing.
     lda #5
     sta ob_state,x
     lda #25
     sta ob_t0,x
     jsr ob_stop
-    jmp oz_face_player
+    jsr oz_face_player
+    ldy #4
+    jmp oz_uni_anim
 @aw_out:
     rts
 
@@ -3884,14 +3889,12 @@ oz_shot_near:
 oz_unicorn_jump:
     inc ob_t2,x
     lda ob_t2,x
-    cmp #17
-    bcc @strong
-    cmp #27
-    bcs @strong
-    lda #$19
-    bne @grav
-@strong:
+    sec
+    sbc #17
+    cmp #10
     lda #$50
+    bcs @grav
+    lda #$19
 @grav:
     sta oz_t0
     lda ob_vyf,x
@@ -3907,9 +3910,11 @@ oz_unicorn_jump:
     jsr oz_on_ground
     bcc @out
     jsr oz_snap_ground
-    lda #snd_se_stomp           ; arcade $C858: heavy stomp on landing
-    jsr call_bank8_play_se
-    jmp oz_unicorn_walk
+    jsr oz_stomp_se             ; arcade $C858: heavy stomp + 15F recovery pause on landing
+    jsr oz_unicorn_walk
+    lda #15
+    sta ob_aux,x
+    jmp oz_uni_pause
 @out:
     rts
 
@@ -3919,8 +3924,7 @@ oz_unicorn_charge:
     lda ob_t2,x
     and #15                     ; arcade $C949: stomp SFX every 16 frames while charging
     bne :+
-    lda #snd_se_stomp
-    jsr call_bank8_play_se
+    jsr oz_stomp_se
 :
     jsr oz_rel_player
     lda ob_dir,x
@@ -3955,9 +3959,7 @@ oz_unicorn_aim:
     sta oz_t0
     lda ob_xh,x
     sta oz_t1
-    lda ob_yl,x
-    clc
-    adc #8
+    lda ob_yl,x                 ; arcade $CAA7: exact (X, Y), zero Y offset
     sta oz_t2
     lda #0                      ; Stage 1 boss arena is always page 0 (ob_yh == 0)
     sta oz_t3

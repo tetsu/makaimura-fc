@@ -108,11 +108,11 @@ ok_kinds = 18
 ok_hp:     .byte  0,  0,  0,  0,  2,  3,  9,  0,  9,  5,  9,  0,  0,  0,  0,  0,  0,  0
 ok_points: .byte  0,  1,  1,  1, 10, 30, 20,  1,  5,  2,100,  0,  0,  0,  0,  0,  0,  0
 ok_sx:     .byte  0, 12, 12, 12, 10, 16, 16, 12, 14, 12, 10,  0,  0,  0,  0,  0,  0,  0
-ok_sylo:   .byte  0,$F0,$F0,$F6,$F3,$E8,$EB,$F4,$F2,$F6,$F7,  0,  0,  0,  0,  0,  0,  0
-ok_syhi:   .byte  0, 12,  8, 10, 13, 24, 21, 12, 14, 10,  9,  0,  0,  0,  0,  0,  0,  0
+ok_sylo:   .byte  0,$F0,$F0,$F6,$F3,$F0,$EB,$F4,$F2,$F6,$F7,  0,  0,  0,  0,  0,  0,  0
+ok_syhi:   .byte  0, 12,  8, 10, 13, 16, 21, 12, 14, 10,  9,  0,  0,  0,  0,  0,  0,  0
 ok_px:     .byte  0, 10, 10,  9, 16, 23, 23, 18, 14, 17, 30,  6,  0,  0,  0,  0,  0,  0
-ok_pylo:   .byte  0,$F4,$F8,$F6,$ED,$E5,$E2,$EF,$EF,$F5,$DA, $F0,  0,  0,  0,  0,  0,  0
-ok_pyhi:   .byte  0, 12,  8, 10, 19, 27, 30, 17, 17, 11, 38, 16,  0,  0,  0,  0,  0,  0
+ok_pylo:   .byte  0,$F4,$F8,$F6,$ED,$E5,$E2,$EF,$EF,$F5,$DA, $F6,  0,  0,  0,  0,  0,  0
+ok_pyhi:   .byte  0, 12,  8, 10, 19, 27, 30, 17, 17, 11, 38, 10,  0,  0,  0,  0,  0,  0
 
 ok_upd_lo:
     .byte <ret_rts, <u_pig, <u_bat, <u_devil, <u_arremer, <u_satan, <u_unicorn
@@ -2497,6 +2497,26 @@ u_dragon:
     sta s34_drg_len
     jmp free_obj
 @dh_alive:
+    ; State 4: post-intro full-body freeze ($D6A5: 48F).
+    lda ob_state,x
+    cmp #4
+    bne @dh_mv
+    dec ob_t0,x
+    bne @dh_frz_ret
+    lda #2
+    sta ob_state,x
+    lda #8
+    sta ob_aux,x
+    lda #1
+    sta ob_dir,x
+    lda #10
+    sta ob_t0,x
+    lda #0
+    sta ob_by_h,x
+    jmp @dh_set_an
+@dh_frz_ret:
+    rts
+@dh_mv:
     lda ob_aux,x
     ldy #48                     ; 2.0 px/F
     jsr load_vdir
@@ -2514,34 +2534,35 @@ u_dragon:
     sta s34_drg_hy,y
     lda ob_yh,x
     sta s34_drg_hyh,y
-    ; State 1: 60F coiling intro
+    ; State 1: 6-step arcade coiling intro ($D6D1) -> State 4 48F freeze.
     lda ob_state,x
     cmp #1
     bne @dh_act
     lda ob_t0,x
-    and #7
-    bne :+
-    lda ob_aux,x
-    clc
-    adc #1
-    and #15
-    sta ob_aux,x
-:
-    dec ob_t0,x
-    bne @dh_ret
-    lda #2
-    sta ob_state,x
-    lda #8
-    sta ob_aux,x
-    lda #1
-    sta ob_dir,x
-    lda #16
+    sec
+    sbc #1
     sta ob_t0,x
-    jmp @dh_set_an
+    bne @dh_is_go
+    lda #4
+    sta ob_state,x
+    lda #48
+    sta ob_t0,x
+    rts
+@dh_is_go:
+    ldy #0
+@dh_is_lp:
+    cmp #10
+    bcc @dh_is_ok
+    sbc #10
+    iny
+    bne @dh_is_lp
+@dh_is_ok:
+    lda @dh_intro,y
+    sta ob_aux,x
 @dh_ret:
     rts
 @dh_act:
-    ; Restore closed mouth after 12F
+    ; Restore closed mouth / eye-blink after 10F
     lda ob_t2,x
     beq @dh_nm
     dec ob_t2,x
@@ -2561,7 +2582,7 @@ u_dragon:
     bcc @dh_nf
     jsr fire_horiz_shot
     ldx oz_i
-    lda #12
+    lda #10                     ; arcade $D93A: 10F mouth timer
     sta ob_t2,x
     lda ob_dir,x
     beq :+
@@ -2575,13 +2596,13 @@ u_dragon:
     jsr set_anim
 @dh_nf:
     ldx oz_i
-    ; State 3: curved 48F U-turn (8 steps x 6F)
+    ; State 3: curved 50F U-turn (facing flipped at start per arcade $D7AC)
     lda ob_state,x
     cmp #3
     bne @dh_patrol
     dec ob_t0,x
     bne @dh_ret
-    lda #6
+    lda #10
     sta ob_t0,x
     lda ob_aux,x
     clc
@@ -2589,42 +2610,87 @@ u_dragon:
     and #15
     sta ob_aux,x
     dec ob_step,x
-    lda ob_step,x
-    cmp #4
-    bne :+
-    lda ob_dir,x
-    eor #1
-    sta ob_dir,x
-    jsr @dh_set_an
-:
-    lda ob_step,x
     bne @dh_ret
     lda #2
     sta ob_state,x
-    lda #16
+    lda #10
     sta ob_t0,x
     rts
 @dh_patrol:
-    ; Curved U-turn at arena edges [cam+28, cam+228]; Stage 6 disables player-aiming!
+    ; Curved U-turn on passing player by >= 94 px or arena edges [cam+24, cam+232]
+    jsr rel_player
+    lda ob_dir,x
+    beq @dh_pr
+    lda oz_dx+1
+    bmi @dh_pe
+    bne @dh_utr_j
+    lda oz_dx
+    cmp #94
+    bcs @dh_utr_j
+    bcc @dh_pe
+@dh_pr:
+    lda oz_dx+1
+    bpl @dh_pe
+    cmp #$ff
+    bne @dh_utl_j
+    lda oz_dx
+    cmp #(256 - 94)
+    bcc @dh_utl_j
+@dh_pe:
     lda ob_xl,x
     sec
     sbc camera_low
     sta oz_t0
     lda ob_xh,x
     sbc camera_high
-    bmi @dh_utr
-    bne @dh_utl
+    bmi @dh_utr_j
+    bne @dh_utl_j
     lda oz_t0
-    cmp #28
-    bcc @dh_utr
-    cmp #228
-    bcs @dh_utl
+    cmp #24
+    bcc @dh_utr_j
+    cmp #232
+    bcc @dh_pstep
+@dh_utl_j:
+    jmp @dh_utl
+@dh_utr_j:
+    jmp @dh_utr
+@dh_pstep:
     dec ob_t0,x
-    bne @dh_ret2
-    lda #16
+    beq :+
+    rts
+:
+    lda #10
     sta ob_t0,x
-    lda oz_rng
-    and #3
+    ; Stage 6 Y-bounds ($D830): keep |Y - player_Y| < 94 via 36F diagonal steering!
+    jsr rel_player
+    lda #93
+    jsr abs_dy_le
+    bcs @dh_wave
+    lda #36
+    sta ob_t0,x
+    lda oz_dy+1
+    bmi @dh_sup
+    lda ob_dir,x
+    beq :+
+    lda #6
+    bne @dh_sd
+:
+    lda #2
+    bne @dh_sd
+@dh_sup:
+    lda ob_dir,x
+    beq :+
+    lda #10
+    bne @dh_sd
+:
+    lda #14
+@dh_sd:
+    sta ob_aux,x
+    rts
+@dh_wave:
+    inc ob_by_h,x
+    lda ob_by_h,x
+    and #7
     tay
     lda ob_dir,x
     beq @dh_wr
@@ -2638,25 +2704,31 @@ u_dragon:
 @dh_utr:
     lda ob_dir,x
     beq @dh_ret2
+    lda #0
+    sta ob_dir,x
+    jsr @dh_set_an
     lda #3
     sta ob_state,x
-    lda #8
+    lda #4
     sta ob_step,x
-    lda #6
+    lda #10
     sta ob_t0,x
-    lda #1
+    lda #2
     sta ob_by_l,x
     rts
 @dh_utl:
     lda ob_dir,x
     bne @dh_ret2
+    lda #1
+    sta ob_dir,x
+    jsr @dh_set_an
     lda #3
     sta ob_state,x
-    lda #8
+    lda #4
     sta ob_step,x
-    lda #6
+    lda #10
     sta ob_t0,x
-    lda #$ff
+    lda #$fe
     sta ob_by_l,x
 @dh_ret2:
     rts
@@ -2672,8 +2744,9 @@ u_dragon:
     lda #<rf_5344
     ldy #>rf_5344
     jmp set_anim
-@dh_ld: .byte 7, 8, 9, 8
-@dh_rd: .byte 15, 0, 1, 0
+@dh_intro: .byte 8, 7, 1, 0, 15, 9
+@dh_ld:    .byte 7, 8, 9, 9, 8, 7, 7, 8
+@dh_rd:    .byte 15, 0, 1, 1, 0, 15, 15, 0
 
 ; --- Satan Boss ($06, Stage 5 x1, Stage 6 x2, Arcade $BB40-$C340) ---------------------
 ; FIXED Variant 1 wake: waits 6x64=384F (or early-wakes at HP=1 in shot_check with HP reset=4!).
@@ -2834,12 +2907,25 @@ u_satan:
     cmp #$fe
     beq @st_pick_w
     lda frames
-    and #$3f
+    and #$7f                    ; arcade $BE6E: wander direction changes every 128F
     bne @st_chky
 @st_pick_w:
+    ; Arcade $BE7E: if enemyY > playerY + 64, force downward wander (dir 3)!
+    jsr rel_player
+    lda oz_dy+1
+    bmi @st_pw_rnd
+    bne @st_pw_dn
+    lda oz_dy
+    cmp #65
+    bcc @st_pw_rnd
+@st_pw_dn:
+    ldy #3
+    bne @st_pw_set
+@st_pw_rnd:
     lda oz_rng
     and #3
     tay
+@st_pw_set:
     lda @st_wxi,y
     sta ob_vxi,x
     lda @st_wxf,y
@@ -2876,7 +2962,9 @@ u_satan:
 @st_dmv:
     jsr add_vel
     dec ob_t0,x
-    bne @st_fret
+    beq :+
+    rts
+:
     ; Start one of 3 arcade swoop trajectories!
     lda #2
     sta ob_state,x
@@ -2888,23 +2976,28 @@ u_satan:
     ldy #>rf_4E2B
     jsr set_anim
     jsr rel_player
-    ; Trajectory 2: if Satan is below/level with Arthur -> fast 3.5 px/F rush!
+    ; Trajectory 2: if Satan is below Arthur -> aimed 16-dir 3.50 px/F diagonal rush (arcade $C04E)!
     lda oz_dy+1
     bmi @st_sw_fast
-    ; Else randomly pick 0 (level 2.25 + 96px climb) or 1 (sine-arc 2.0/2.25)
-    lda oz_rng
-    and #1
-    sta ob_step,x
+    ; Deterministic selection by 16-dir (arcade $BF68): horizontal (dir&7==0) -> Traj 0, else Traj 1!
+    jsr dir_to_player
+    and #7
     bne @st_sw_arc
-    ; Trajectory 0: level 2.25 px/F for 32F, then +3.0 px/F climb for 32F (= 96 px!)
-    lda #$40
+    ; Trajectory 0: level 2.00 px/F ($0200) until near player X, then +3.0 px/F climb (96 px!)
+    lda #0
+    sta ob_step,x
+    sta ob_vyi,x
+    sta ob_vyf,x
+    lda #0
     ldy #2
     jsr set_vx_dir
     lda #64
     sta ob_t0,x
     rts
 @st_sw_arc:
-    ; Trajectory 1: 16-dir aimed sine-arc swoop at 2.0 px/F, pulling up halfway
+    ; Trajectory 1: 16-dir aimed sine-arc swoop at 2.00 px/F, pulling up at VX2 = 2.25 px/F
+    lda #1
+    sta ob_step,x
     jsr dir_to_player
     ldy #48
     jsr load_vdir
@@ -2912,12 +3005,48 @@ u_satan:
     sta ob_t0,x
     rts
 @st_sw_fast:
-    ; Trajectory 2: fast 3.5 px/F ($03.$80) below-player rush!
+    ; Trajectory 2: aimed 16-dir ~3.0 px/F diagonal rush (scales both VX and VY by 1.5x)!
     lda #2
     sta ob_step,x
-    lda #$80
-    ldy #3
-    jsr set_vx_dir
+    jsr dir_to_player
+    ldy #48
+    jsr load_vdir
+    ; Scale signed 8.8 ob_vx by 1.5x (vx += vx >> 1)
+    lda ob_vxi,x
+    bpl :+
+    sec
+    ror a
+    jmp :++
+:
+    lsr a
+:
+    sta oz_t0
+    lda ob_vxf,x
+    ror a
+    clc
+    adc ob_vxf,x
+    sta ob_vxf,x
+    lda ob_vxi,x
+    adc oz_t0
+    sta ob_vxi,x
+    ; Scale signed 8.8 ob_vy by 1.5x (vy += vy >> 1)
+    lda ob_vyi,x
+    bpl :+
+    sec
+    ror a
+    jmp :++
+:
+    lsr a
+:
+    sta oz_t0
+    lda ob_vyf,x
+    ror a
+    clc
+    adc ob_vyf,x
+    sta ob_vyf,x
+    lda ob_vyi,x
+    adc oz_t0
+    sta ob_vyi,x
     lda #48
     sta ob_t0,x
 @st_fret:
@@ -2935,12 +3064,18 @@ u_satan:
     sta ob_vyf,x
     beq @st_sw_mv
 @st_sw12:
+    cmp #1
+    bne @st_sw_mv               ; Traj 2 keeps straight aimed rush
     lda ob_t0,x
     cmp #28
     bne @st_sw_mv
-    lda #1
+    ; Arcade VX2 = 2.25 px/F ($0240) on sine-arc climb half!
+    lda #$40
+    ldy #2
+    jsr set_vx_dir
+    lda #2
     sta ob_vyi,x
-    lda #$80
+    lda #0
     sta ob_vyf,x
 @st_sw_mv:
     jsr add_vel
@@ -3023,8 +3158,8 @@ u_satan:
     lda #20
     sta ob_t2,x
     rts
-@st_gtbl: .byte 60, 80, 100, 120
-@st_stbl: .byte 50, 70, 95, 120
+@st_gtbl: .byte 47, 60, 90, 47  ; arcade $BF21
+@st_stbl: .byte 65, 60, 50, 45  ; arcade $BF25
 @st_wxi:  .byte $00, $FF, $00, $00
 @st_wxf:  .byte $70, $90, $00, $00
 @st_wyi:  .byte $00, $00, $00, $FF
@@ -3051,21 +3186,35 @@ u_astaroth:
     sta ob_aux,x                ; walk dir: 1 = left, 0 = right
     jsr @as_face
     jsr @as_pick_spd
-    lda #140
+    lda #180
     sta ob_t0,x
-    lda #85
+    lda #100                    ; arcade $55C4[0]
     sta ob_t1,x
-    lda #220
+    ; Arcade $DB81: 16-bit rapid-fire cooldown (266 or 522F -> ob_by_l=1..2, ob_t2=10).
+    lda #10
     sta ob_t2,x
+    lda oz_rng
+    and #1
+    clc
+    adc #1
+    sta ob_by_l,x
     lda #<rf_54C8
     ldy #>rf_54C8
     jmp set_anim
 ; Astaroth ROM frames (rf_54C8..rf_5512) face LEFT natively, so invert ob_mirror vs face_player.
+; Arcade $92E8 (<$A4): force Arthur to always face Astaroth while Astaroth is alive!
 @as_face:
     jsr face_player
     lda ob_mirror,x
     eor #$40
     sta ob_mirror,x
+    lda ap_state
+    cmp #ap_state_knockback     ; don't clobber knockback/death direction
+    beq @as_face_done
+    lda ob_dir,x
+    eor #1                      ; Astaroth facing left(1) -> Arthur faces right(0), and vice versa
+    sta player_left
+@as_face_done:
     rts
 @as_walk:
     jsr @as_face
@@ -3077,8 +3226,8 @@ u_astaroth:
     jsr call_bank8_play_se
     ldx oz_i
 :
-    ; Authentic walk speed: 0.18 ($00.$2E) or 0.41 ($00.$69) px/F
-    lda #$2e
+    ; Authentic walk speed: 0.1758 ($00.$2D) or 0.4102 ($00.$69) px/F (bank4:$55AC/$55B4)
+    lda #$2d
     ldy ob_step,x
     beq :+
     lda #$69
@@ -3112,18 +3261,19 @@ u_astaroth:
     sta ob_aux,x
 @as_wchk:
     jsr @as_fire_tick
-    dec ob_t2,x
-    beq @as_enter_rapid
+    jsr @as_rapid_tick
+    bcs @as_enter_rapid
     dec ob_t0,x
     beq :+
     rts
 :
     lda #2
     sta ob_state,x
+    ; Arcade $DB0F row 0: pause = 143 + (rng & $2F) (143..190F)
     lda oz_rng
-    and #3
-    tay
-    lda @as_ptbl,y
+    and #$2f
+    clc
+    adc #143
     sta ob_t0,x
     lda #<rf_5512
     ldy #>rf_5512
@@ -3131,8 +3281,8 @@ u_astaroth:
 @as_pause:
     jsr @as_face
     jsr @as_fire_tick
-    dec ob_t2,x
-    beq @as_enter_rapid
+    jsr @as_rapid_tick
+    bcs @as_enter_rapid
     dec ob_t0,x
     beq :+
     rts
@@ -3154,12 +3304,13 @@ u_astaroth:
 @as_enter_rapid:
     lda #3
     sta ob_state,x
+    ; Arcade $DBA6: rapid-fire duration = 64 + (rng & $7F) (64..191F), initial shot delay 1F!
     lda oz_rng
-    and #3
-    tay
-    lda @as_rtbl,y
+    and #$7f
+    clc
+    adc #64
     sta ob_t0,x
-    lda #12
+    lda #1
     sta ob_t1,x
     lda #<rf_5512
     ldy #>rf_5512
@@ -3171,7 +3322,10 @@ u_astaroth:
     lda #1                      ; rapid mode (random 50/50 high/low)
     jsr fire_astaroth_shot
     ldx oz_i
-    lda #26
+    lda oz_rng
+    and #7
+    tay
+    lda @as_rfbl,y              ; arcade $55DC: {30,50,80,20,60,15,25,40}
     sta ob_t1,x
 @as_rt:
     dec ob_t0,x
@@ -3184,14 +3338,40 @@ u_astaroth:
     tay
     lda @as_wtbl,y
     sta ob_t0,x
+    lda oz_rng
+    and #7
+    tay
     lda @as_ftbl,y
     sta ob_t1,x
-    lda @as_ttbl,y
+    ; Arcade $DB81: reload 16-bit rapid-fire cooldown (256 or 512F).
+    lda #0
     sta ob_t2,x
+    lda oz_rng
+    and #1
+    clc
+    adc #1
+    sta ob_by_l,x
     lda #<rf_54C8
     ldy #>rf_54C8
     jmp set_anim
 @as_ret:
+    rts
+@as_rapid_tick:
+    lda ob_t2,x
+    bne @as_rt_lo
+    lda ob_by_l,x
+    beq @as_rt_fire
+    dec ob_by_l,x
+@as_rt_lo:
+    dec ob_t2,x
+    bne @as_rt_no
+    lda ob_by_l,x
+    bne @as_rt_no
+@as_rt_fire:
+    sec
+    rts
+@as_rt_no:
+    clc
     rts
 @as_fire_tick:
     dec ob_t1,x
@@ -3200,14 +3380,14 @@ u_astaroth:
     jsr fire_astaroth_shot
     ldx oz_i
     lda oz_rng
-    and #3
+    and #7
     tay
     lda @as_ftbl,y
     sta ob_t1,x
 :
     rts
 @as_pick_spd:
-    ; 9/16 slow 0.18 px/F (ob_step=0), 7/16 fast 0.41 px/F (ob_step=1)
+    ; 9/16 slow 0.1758 px/F (ob_step=0), 7/16 fast 0.4102 px/F (ob_step=1)
     lda oz_rng
     and #15
     cmp #9
@@ -3219,11 +3399,9 @@ u_astaroth:
 @as_ps:
     sta ob_step,x
     rts
-@as_wtbl: .byte 100, 140, 180, 220
-@as_ptbl: .byte 60, 90, 120, 150
-@as_ftbl: .byte 70, 95, 120, 145
-@as_ttbl: .byte 180, 200, 220, 250
-@as_rtbl: .byte 80, 96, 112, 128
+@as_wtbl: .byte 140, 180, 220, 250
+@as_ftbl: .byte 100, 150, 180, 160, 70, 150, 115, 80  ; arcade $55C4
+@as_rfbl: .byte 30, 50, 80, 20, 60, 15, 25, 40        ; arcade $55DC
 
 ; === Ground-Probing Stage 5-6 Enemies back in BANK56 ($C000) ==========================
 .segment "BANK56"
@@ -3735,6 +3913,15 @@ u_unicorn:
 @u_waking:
     jsr check_onscreen_xy
     bcs @u_ret0
+    ; Arcade $C47D: Stage 6 var 2 waits until player_Y + 16 >= unicorn_Y.
+    jsr rel_player
+    lda oz_dy+1
+    bmi @u_wk_ok
+    bne @u_ret0
+    lda oz_dy
+    cmp #17
+    bcs @u_ret0
+@u_wk_ok:
     dec ob_t0,x
     bne @u_ret0
     jmp @u_back_walk
@@ -3771,19 +3958,16 @@ u_unicorn:
     lda #40
     sta ob_t0,x
     jsr face_player
-    jmp @u_an_aim
+    jmp @u_an_chg               ; arcade $4FF9: aim-walk anim (rf_4FFF/rf_502D)
 @u_cjc:
     dec ob_t1,x
     bne @u_wseg
-    lda oz_rng
-    and #1
-    beq @u_go_chg
-    jmp @u_jaim
 @u_go_chg:
+    ; Arcade $CA5D: Stage 6 var 2 ALWAYS Charges (never aimed-jumps!).
     lda #4
     sta ob_state,x
     jsr face_player
-    jmp @u_an_chg
+    jmp @u_an_walk              ; arcade $C94F: walk anim during charge
 @u_jrand:
     jsr face_player
     lda #0
@@ -3798,15 +3982,7 @@ u_unicorn:
     sta ob_t0,x
     jsr face_player
     jsr @u_an_walk
-    jsr rel_player
-    lda #47
-    jsr abs_dx_le
-    bcc @u_twp
-    lda s567_rng_hi
-    and #1
-    beq @u_twp
-    lda #2
-    jmp @u_launch_j
+    ; Arcade $C9C5: Stage 6 var 2 never back-jumps!
 @u_twp:
     lda oz_rng
     and #3
@@ -3814,6 +3990,12 @@ u_unicorn:
 @u_dw:
     lda ob_step,x
     beq @u_wret
+    lda ob_t0,x
+    and #31                     ; arcade $C5E8: stomp SFX every 32F while walking
+    bne :+
+    lda #snd_se_stomp
+    jsr call_bank8_play_se
+:
     lda #$88                    ; 0.53 px/F
     ldy #0
     jsr set_vx_dir
@@ -3832,7 +4014,7 @@ u_unicorn:
     sta ob_state,x
     lda #25
     sta ob_t0,x
-    rts
+    jmp @u_an_aim               ; arcade $507B: aim-stop anim (rf_5081/rf_508E)
 @u_fire_stop:
     dec ob_t0,x
     bne @u_wret
@@ -3840,7 +4022,13 @@ u_unicorn:
     ldx oz_i
     jmp @u_back_walk
 @u_charge:
-    lda #$cc                    ; 1.80 px/F
+    lda rs_frame
+    and #15                     ; arcade $C949: stomp SFX every 16F while charging
+    bne :+
+    lda #snd_se_stomp
+    jsr call_bank8_play_se
+:
+    lda #$cc                    ; 1.797 px/F ($01CC)
     ldy #1
     jsr set_vx_dir
     jsr @u_cmove
@@ -3947,7 +4135,16 @@ u_unicorn:
     sta ob_vyf,x
     lda ob_vyi,x
     sbc #0
+    cmp #$fa                    ; arcade $C80F: cap terminal fall speed at -6.0 px/F
+    bpl :+
+    lda #$fa
     sta ob_vyi,x
+    lda #0
+    sta ob_vyf,x
+    beq @uj_inc
+:
+    sta ob_vyi,x
+@uj_inc:
     inc ob_step,x
     lda ob_yh,x
     cmp ob_by_h,x
@@ -3967,6 +4164,14 @@ u_unicorn:
     lda #0
     sta ob_vyi,x
     sta ob_vyf,x
+    lda #snd_se_stomp           ; arcade $C858: stomp SFX + 15F landing recovery
+    jsr call_bank8_play_se
+    jsr @u_back_walk
+    lda #0
+    sta ob_step,x
+    lda #15
+    sta ob_t0,x
+    rts
 @u_back_walk:
     lda #1
     sta ob_state,x
@@ -4617,14 +4822,7 @@ fire_horiz_shot:
     ldy #>rf_FCFA
     jmp shot_finish_play
 @fh_uni:
-    ; Unicorn: Y + 8, 3.0 px/F
-    lda ob_yl,x
-    clc
-    adc #8
-    sta ob_yl,x
-    bcc :+
-    inc ob_yh,x
-:
+    ; Unicorn: exact (X, Y), 3.0 px/F (arcade $CAA7)
     lda #0
     ldy #3
     jsr set_vx_dir
@@ -4732,12 +4930,12 @@ fire_astaroth_shot:
     dec ob_yh,x
 :
 @fas_vel:
-    lda #$70                    ; 1.44 px/F horizontal
+    lda #$6e                    ; arcade $5FD1: 1.4297 px/F horizontal
     ldy #1
     jsr set_vx_dir
     lda #$ff
     sta ob_vyi,x
-    lda #$68                    ; vy = -0.59 px/F
+    lda #$69                    ; arcade $5FD1: vy = -0.5898 px/F
     sta ob_vyf,x
     lda ob_dir,x
     bne @fas_la
@@ -4873,10 +5071,18 @@ u_boom:
     beq @ub_500
     cmp #2
     beq @ub_1000
+    cmp #5
+    beq @ub_10000
     lda #63
     sta ob_t0,x
     lda #<rf_E87C
     ldy #>rf_E87C
+    jmp set_anim
+@ub_10000:
+    lda #63
+    sta ob_t0,x
+    lda #<rf_E890               ; arcade $DCD4: 10,000-pt popup on Astaroth death!
+    ldy #>rf_E890
     jmp set_anim
 @ub_1000:
     lda #63

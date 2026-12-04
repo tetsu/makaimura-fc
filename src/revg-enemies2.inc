@@ -1526,8 +1526,8 @@ hit_enemy:
     sta ob_var,x
     lda #21
     sta ob_t0,x
-    lda #<rf_5C7A
-    ldy #>rf_5C7A
+    lda #<rf_5CDE
+    ldy #>rf_5CDE
     jmp @kill_set
 @kill_big:
     lda #1                      ; 500 popup (112F)
@@ -2826,7 +2826,9 @@ ar_snap_ground_b49:
 ; --- Boss: 2x Unicorn ($08 var 1 & 4, HP 10 each, Arcade $C3B7-$CB0D) ------------------
 u_unicorn:
     lda ob_state,x
-    bne @u_not0
+    beq :+
+    jmp @u_not0
+:
     lda ob_cur_l,x
     ora ob_cur_h,x
     bne @u_waking
@@ -2842,7 +2844,7 @@ u_unicorn:
     ldy ob_var,x
     cpy #4
     bne :+
-    lda #64
+    lda #160                    ; arcade $C417: 2nd Unicorn (var 4) waits 160F!
 :
     sta ob_t0,x
     lda s2_boss_bgm
@@ -2877,6 +2879,23 @@ u_unicorn:
     sta ob_t2,x
     lda #1
     sta ob_step,x
+    ; Arcade $C5C9/$C6F0: Stage 2 1st Unicorn (var 1) opens with giant ±4.625 px/F leap!
+    lda ob_var,x
+    cmp #1
+    bne @u_ret0
+    lda #5
+    sta ob_state,x
+    lda #0
+    sta ob_step,x
+    jsr face_player
+    lda #$a0                    ; ±4.625 px/F ($04A0)
+    ldy #4
+    jsr set_vx_dir
+    lda #6
+    sta ob_vyi,x
+    lda #0
+    sta ob_vyf,x
+    jmp @u_set_leap_anim
 @u_ret0:
     rts
 
@@ -2913,7 +2932,7 @@ u_unicorn:
     lda #40
     sta ob_t0,x
     jsr face_player
-    jmp @u_set_aim_anim
+    jmp @u_set_chg_anim         ; arcade $4FF9: aim-walk anim (rf_4FFF/rf_502D)
 @u_chk_jc:
     dec ob_t1,x
     bne @u_walk_seg
@@ -2925,7 +2944,7 @@ u_unicorn:
     lda #4
     sta ob_state,x
     jsr face_player
-    jmp @u_set_chg_anim
+    jmp @u_set_walk_anim        ; arcade $C94F: walk anim during charge
 @u_enter_jump_rand:
     jsr face_player
     lda #0
@@ -2964,6 +2983,12 @@ u_unicorn:
 @u_do_walk:
     lda ob_step,x
     beq @u_w_ret
+    lda ob_t0,x
+    and #31                     ; arcade $C5E8: stomp SFX every 32F while walking
+    bne :+
+    lda #snd_se_stomp
+    jsr call_bank8_play_se
+:
     lda #$88                    ; 0.53 px/F
     ldy #0
     jsr set_vx_dir
@@ -2983,7 +3008,7 @@ u_unicorn:
     sta ob_state,x
     lda #25
     sta ob_t0,x
-    rts
+    jmp @u_set_aim_anim         ; arcade $507B: aim-stop anim (rf_5081/rf_508E)
 
 @u_fire_stop:
     dec ob_t0,x
@@ -2993,7 +3018,13 @@ u_unicorn:
     jmp @u_back_to_walk
 
 @u_charge:
-    lda #$cc                    ; 1.80 px/F
+    lda rs_frame
+    and #15                     ; arcade $C949: stomp SFX every 16F while charging
+    bne :+
+    lda #snd_se_stomp
+    jsr call_bank8_play_se
+:
+    lda #$cc                    ; 1.797 px/F ($01CC)
     ldy #1
     jsr set_vx_dir
     jsr @u_clamp_move
@@ -3053,38 +3084,58 @@ u_unicorn:
     ldy #0
     beq @uj_set_vx
 @uj_back:
-    lda #0
+    ; Arcade $C70A: back-jump VX = ±1.242 px/F ($013E) away from player, VY = +6.0.
+    lda ob_dir,x
+    eor #1
+    sta ob_dir,x
+    lda #$3e
     ldy #1
     jsr set_vx_dir
-    lda #0
-    sec
-    sbc ob_vxi,x
-    sta ob_vxi,x
+    lda ob_dir,x
+    eor #1
+    sta ob_dir,x
     jmp @uj_vy6
 @uj_aim:
+    ; Arcade $C7B4: 8-tier aimed jump VX by (|dx| >> 4) & 7 (0.00..2.26 px/F).
     jsr rel_player
-    lda #63
-    jsr abs_dx_le
-    bcs @uj_050
-    lda #127
-    jsr abs_dx_le
-    bcs @uj_125
+    lda oz_dx+1
+    bpl @uja_pos
+    cmp #$ff
+    bne @uja_max
     lda #0
-    ldy #2
-    bne @uj_set_vx
-@uj_125:
-    lda #$40
-    ldy #1
-    bne @uj_set_vx
-@uj_050:
-    lda #$80
-    ldy #0
+    sec
+    sbc oz_dx
+    beq @uja_max
+    jmp @uja_idx
+@uja_pos:
+    bne @uja_max
+    lda oz_dx
+@uja_idx:
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    cmp #8
+    bcc @uja_lu
+@uja_max:
+    lda #7
+@uja_lu:
+    tay
+    lda @u_jxf,y
+    pha
+    lda @u_jxi,y
+    tay
+    pla
 @uj_set_vx:
     jsr set_vx_dir
 @uj_vy6:
     lda #6
     sta ob_vyi,x
+    lda #0
+    sta ob_vyf,x
     jmp @u_set_leap_anim
+@u_jxi: .byte 0, 0, 0, 1, 1, 2, 2, 2
+@u_jxf: .byte $00, $6f, $f4, $3e, $6e, $0e, $24, $42
 
 @u_jump:
     jsr @u_clamp_move
@@ -3106,7 +3157,16 @@ u_unicorn:
     sta ob_vyf,x
     lda ob_vyi,x
     sbc #0
+    cmp #$fa                    ; arcade $C80F: cap terminal fall speed at -6.0 px/F
+    bpl :+
+    lda #$fa
     sta ob_vyi,x
+    lda #0
+    sta ob_vyf,x
+    beq @uj_inc
+:
+    sta ob_vyi,x
+@uj_inc:
     inc ob_step,x
     lda ob_yh,x
     cmp ob_by_h,x
@@ -3126,6 +3186,14 @@ u_unicorn:
     lda #0
     sta ob_vyi,x
     sta ob_vyf,x
+    lda #snd_se_stomp           ; arcade $C858: stomp SFX + 15F motionless landing recovery
+    jsr call_bank8_play_se
+    jsr @u_back_to_walk
+    lda #0
+    sta ob_step,x
+    lda #15
+    sta ob_t0,x
+    rts
 @u_back_to_walk:
     lda #1
     sta ob_state,x
