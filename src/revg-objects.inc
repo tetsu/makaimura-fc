@@ -584,12 +584,6 @@ rs_emit_mapped:
     bcc @prio_ok
     ora #$20                    ; OAM behind-BG priority for underground/underwater pieces
 @prio_ok:
-    ldx opt_sprite_mode
-    cpx #1
-    bne @emit_oam
-    jsr rs_smart_band_check
-    bcs @next
-@emit_oam:
     ldx rs_oam
     sta sprites+2,x
     tya
@@ -784,10 +778,9 @@ revg_draw_sprites:
 :
     ; OAM scanline priority: Arthur (1st, never flickers) -> Platforms -> Enemies -> Weapons.
     ; Mode 0 (OFF): weapons last on 3 of 4 frames, ahead of enemies on 1 of 4 frames.
-    ; Mode 1 (SMART): 16px Y-band 8-sprite cap + 1:1 per-frame alternation.
-    ; Mode 2 (CAP 3): max 3 enemies / 3 enemy shots / 3 weapons per frame, round-robin.
+    ; Mode 1 (SMART): fair +7/-7 alternating OAM shuffle + 1:1 enemy/weapon alternation (zero forced drops).
+    ; Mode 2 (CAP 3): max 3 enemies / 3 enemy shots / 3 weapons per frame, with fair +7/-7 rotation.
     lda #0
-    sta rs_band_enforce
     sta rs_cap_enemy
     sta rs_cap_eshot
     sta rs_cap_wep
@@ -800,20 +793,9 @@ revg_draw_sprites:
     lda #0
     sta rs_wep_phase
 :
-    lda opt_sprite_mode
-    cmp #1
-    bne @mode_prep_done
-    ldx #15
-    lda #0
-:
-    sta rs_band_cnt,x
-    dex
-    bpl :-
 @mode_prep_done:
     jsr rp_draw_player
     jsr rs_draw_platforms
-    lda #1
-    sta rs_band_enforce
     lda opt_sprite_mode
     beq @order_normal
     lda rs_frame
@@ -1475,13 +1457,23 @@ rs_draw_platforms:
 ; large boss frames keep showing their last fully-loaded frame until the new frame's
 ; tiles finish streaming into CHR-RAM.
 rs_draw_objects:
+    lda opt_sprite_mode
+    bne @phase_fair
     lda rs_obj_phase
     clc
     adc #7
     cmp #ob_max
-    bcc :+
+    bcc @phase_store
     sbc #ob_max
-:
+    bcs @phase_store
+@phase_fair:
+    lda rs_obj_phase
+    clc
+    adc #1
+    cmp #ob_max
+    bcc @phase_store
+    lda #0
+@phase_store:
     sta rs_obj_phase
     sta rs_obj_i
     lda #ob_max
@@ -1668,13 +1660,34 @@ rs_draw_objects:
 :
     jsr rs_draw_or_last
 @next:
-    inc rs_obj_i
+    lda opt_sprite_mode
+    beq @next_inc1
+    lda rs_frame
+    and #1
+    bne @next_sub7
     lda rs_obj_i
+    clc
+    adc #7
     cmp #ob_max
-    bcc :+
+    bcc @next_store
+    sbc #ob_max
+    bcs @next_store
+@next_inc1:
+    lda rs_obj_i
+    clc
+    adc #1
+    cmp #ob_max
+    bcc @next_store
     lda #0
+    beq @next_store
+@next_sub7:
+    lda rs_obj_i
+    sec
+    sbc #7
+    bcs @next_store
+    adc #ob_max
+@next_store:
     sta rs_obj_i
-:
     dec rs_obj_n
     beq @far1142
     jmp @obj
@@ -1740,53 +1753,6 @@ rs_classify_obj:
     rts
 @ret_prio:
     lda #0
-    rts
-
-; SMART mode (opt_sprite_mode == 1): check & increment 16px Y-band counters for an 8x16
-; sprite at OAM Y = Y. Preserves A (OAM attr) and Y. Returns C=1 to skip, C=0 to emit.
-rs_smart_band_check:
-    pha
-    tya
-    lsr a
-    lsr a
-    lsr a
-    lsr a
-    sta rs_band_b0
-    tya
-    clc
-    adc #15
-    bcc :+
-    lda #$ff
-:
-    lsr a
-    lsr a
-    lsr a
-    lsr a
-    sta rs_band_b1
-    lda rs_band_enforce
-    beq @sb_count
-    ldx rs_band_b0
-    lda rs_band_cnt,x
-    cmp #8
-    bcs @sb_skip
-    ldx rs_band_b1
-    lda rs_band_cnt,x
-    cmp #8
-    bcc @sb_count
-@sb_skip:
-    pla
-    sec
-    rts
-@sb_count:
-    ldx rs_band_b0
-    inc rs_band_cnt,x
-    cpx rs_band_b1
-    beq :+
-    ldx rs_band_b1
-    inc rs_band_cnt,x
-:
-    pla
-    clc
     rts
 
 ; ============================================================================

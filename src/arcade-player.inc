@@ -1804,50 +1804,23 @@ ap_held_buttons:
     and ap_pad
     rts
 
-; Arcade $98AB, crouching with neither up nor down held. A direction that the player does
-; not face turns them; the facing direction stands them up after ap_crouch_wait updates
-; (7 after the first time). With no direction they stand up 15 updates after the pose
-; ends. The count shares the shot phase ($0505) with the pose.
+; Crouching with neither up nor down held: stand up immediately (even during a
+; crouch-attack), and if the opposite horizontal direction is held, turn and cancel
+; the shot pose.
 ap_crouch_release:
+    lda #0
+    sta ap_crouch
     jsr ap_held_dir
-    beq @no_dir
+    beq @done
     sec
     sbc #1
     cmp player_left
-    beq @facing
+    beq @done
     sta player_left
     lda #0
     sta ap_shoot_lock
     sta ap_shot_phase
-    rts
-@facing:
-    lda ap_shoot_lock
-    bne @wait
-    lda ap_crouch_wait
-    beq @stand_now
-    dec ap_crouch_wait
-    bne @wait
-@stand_now:
-    lda #7
-    sta ap_crouch_wait
-    lda #0
-    sta ap_crouch
-@wait:
-    rts
-@no_dir:
-    lda ap_shoot_lock
-    bne @wait
-    lda ap_shot_phase
-    bne :+
-    lda #15
-    sta ap_crouch_wait
-    inc ap_shot_phase
-:
-    dec ap_crouch_wait
-    bne @wait
-    lda #0
-    sta ap_crouch
-    sta ap_shot_phase
+@done:
     rts
 
 ; Arcade $907B: a jump press starts the jump in the walking direction and clears the shot

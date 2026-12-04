@@ -220,10 +220,26 @@ emu.addEventCallback(function()
             input = {down = true, right = true}
         elseif dt == 10 then
             input = {down = true, right = true}
-        else
+        elseif dt == 11 then
             if not check(read(AP_CROUCH) == 1 and read(PLAYER_LEFT) == 0,
                 string.format("crouch-shoot diagonal Down+Right failed to turn right (crouch=%d left=%d)",
                     read(AP_CROUCH), read(PLAYER_LEFT))) then return end
+            -- Fire while crouching right, then release Down mid-attack.
+            input = {down = true, b = true}
+        elseif dt == 12 then
+            input = {down = true}
+        elseif dt == 13 then
+            if not check(read(AP_CROUCH) == 1 and read(AP_SHOOT_LOCK) > 0,
+                string.format("expected crouch-shoot active before release (crouch=%d lock=%d)",
+                    read(AP_CROUCH), read(AP_SHOOT_LOCK))) then return end
+            -- Release Down during crouch-attack: Arthur must stand up immediately!
+            input = {}
+        elseif dt == 14 then
+            input = {}
+        else
+            if not check(read(AP_CROUCH) == 0 and read(AP_SHOOT_LOCK) > 0,
+                string.format("releasing Down mid-crouch-attack must stand up immediately (crouch=%d lock=%d)",
+                    read(AP_CROUCH), read(AP_SHOOT_LOCK))) then return end
             phase = "walk_to_ladder"
             phaseFrame = frame
         end
