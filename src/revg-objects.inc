@@ -795,14 +795,22 @@ revg_draw_sprites:
 :
 @mode_prep_done:
     jsr rp_draw_player
-    jsr rs_draw_platforms
     lda opt_sprite_mode
     beq @order_normal
     lda rs_frame
     and #1
-    beq @shots_first
-    bne @objs_first
+    beq @alt_shots_first
+    jsr rs_draw_platforms
+    jsr rs_draw_objects
+    jsr rs_draw_shots
+    jmp @hide
+@alt_shots_first:
+    jsr rs_draw_shots
+    jsr rs_draw_objects
+    jsr rs_draw_platforms
+    jmp @hide
 @order_normal:
+    jsr rs_draw_platforms
     lda rs_frame
     and #3
     beq @shots_first
@@ -1387,7 +1395,14 @@ rs_spin_frame4:
 ;   Stage 2 Water ($04):      rf_5885 (32x16 grey stone brick platform)
 ;   Stage 4 & 5 ($05):        rf_5896 (48x16 eyeball cluster platform)
 rs_draw_platforms:
+    lda #ap_max_plats
+    sta rs_shot_n
     ldx #0
+    lda opt_sprite_mode
+    beq @plat
+    lda rs_frame
+    and #(ap_max_plats - 1)
+    tax
 @plat:
     stx rs_shot_i
     lda plat_type,x
@@ -1448,6 +1463,10 @@ rs_draw_platforms:
     ldx rs_shot_i
     inx
     cpx #ap_max_plats
+    bcc :+
+    ldx #0
+:
+    dec rs_shot_n
     bne @plat
     rts
 

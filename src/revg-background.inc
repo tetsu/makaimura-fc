@@ -301,6 +301,7 @@ revg_bg_stream:
     cmp #4
     bcc :+
     jsr revg2_update_hud_nt
+    jsr revg2_mid_attr_check
 :
     lda prg_bank2
     pha
@@ -1023,6 +1024,65 @@ revg2_prepare_row:
     pla
     jmp select_bank2
 
+; Mid-column attribute flip for 2-axis horizontal mirroring (Stages 2, 3, 5, 6):
+; Halves right/left edge attribute clash from 8px to <=4px (and 0px when tile-aligned)
+; by uploading only the 8 attribute bytes at pan_x & 7 == 5..6 (right) or 2..3 (left).
+revg2_mid_attr_check:
+    lda pan_need_col
+    bpl @mid_done               ; full column update already queued this frame
+    lda pan_directions
+    and #3
+    cmp #1
+    beq @mid_right
+    cmp #2
+    bne @mid_done
+    ; Scrolling left: flip at pan_x & 7 == 2 or 3 when (pan_tile_x + 1) is odd (c = 1 or 3).
+    lda pan_x
+    and #7
+    cmp #2
+    beq @mid_l_go
+    cmp #3
+    bne @mid_done
+@mid_l_go:
+    lda pan_tile_x
+    clc
+    adc #1
+    sta pan_data_x
+    lda pan_tile_x_hi
+    adc #0
+    sta pan_data_x_hi
+    lda pan_data_x
+    and #1
+    beq @mid_done               ; only c == 1 or 3 needs a flip
+    bne @mid_do
+@mid_right:
+    ; Scrolling right: flip at pan_x & 7 == 5 or 6 when (pan_tile_x + 32) is even (c = 0 or 2).
+    lda pan_x
+    and #7
+    cmp #5
+    beq @mid_r_go
+    cmp #6
+    bne @mid_done
+@mid_r_go:
+    lda pan_tile_x
+    clc
+    adc #32
+    sta pan_data_x
+    lda pan_tile_x_hi
+    adc #0
+    sta pan_data_x_hi
+    lda pan_data_x
+    and #1
+    bne @mid_done               ; only c == 0 or 2 needs a flip
+@mid_do:
+    lda pan_data_x
+    and #31
+    ora #$40                    ; bit 6 = attribute-only update
+    sta pan_need_col
+    jmp revg2_prepare_column
+@mid_done:
+    rts
+
 ; Prepare pan_col_tiles[0..pan_col_length-1] and split 8-byte revg_col_attr[0..7]
 ; for Stage 2 horizontal-mirroring 2-axis scroll.
 revg2_prepare_column:
@@ -1103,6 +1163,10 @@ revg2_prepare_column:
 
     lda prg_bank2
     pha
+    bit pan_need_col
+    bvc :+
+    jmp @col_attr_start
+:
     lda #$ff
     sta revg2_tmp3              ; cached map page ($ff = none)
 
@@ -1193,9 +1257,12 @@ revg2_prepare_column:
     jmp @col_loop
 :
 
+@col_attr_start:
     ; Compute 8 column attribute bytes spanning the visible vertical window.
     ; Merge left-half ($33 = P_hi) and right-half ($CC = P_lo) on the 32-column ring seam:
-    ;   c = pan_data_x & 3: 0 -> pure P_lo, 1/2 -> (P_hi & $33)|(P_lo & $CC), 3 -> pure P_hi.
+    ;   Full col (pan_x & 7 == 1/7): c=0 -> P_lo, c=1/2 -> blend, c=3 -> P_hi.
+    ;   Mid-col flip (bit 6, pan_x & 7 == 5 right / 3 left):
+    ;     right c=0 -> blend, c=2 -> P_hi; left c=1 -> P_lo, c=3 -> blend.
     lda pan_col_addr+1
     and #$28
     ora #$03
@@ -1215,6 +1282,8 @@ revg2_prepare_column:
     sbc #8                      ; P_lo = P_hi - 8
     sta revg2_tmp2
 @ca_pair_ok:
+    bit pan_need_col
+    bvs @ca_mid_flip
     lda pan_data_x
     and #3                      ; c (0..3)
     beq @ca_mode_set            ; c == 0 -> mode 0 (pure P_lo)
@@ -1224,6 +1293,19 @@ revg2_prepare_column:
     bne @ca_mode_set
 @ca_mode_blend:
     lda #1                      ; c == 1 or 2 -> mode 1 (blend)
+    bne @ca_mode_set
+@ca_mid_flip:
+    lda pan_data_x
+    and #3
+    beq @ca_mode_blend          ; right c == 0 -> mode 1 (blend)
+    cmp #2
+    bne :+
+    lda #2                      ; right c == 2 -> mode 2 (pure P_hi)
+    bne @ca_mode_set
+:
+    cmp #3
+    beq @ca_mode_blend          ; left c == 3 -> mode 1 (blend)
+    lda #0                      ; left c == 1 -> mode 0 (pure P_lo)
 @ca_mode_set:
     sta revg2_tmp3
     lda revg2_tmp2              ; P_lo (low 3 bits == attr_col)
@@ -1533,7 +1615,10 @@ revg_upload_s2_nt:
 :
     lda pan_need_col
     bmi revg_upload_done
+    and #$40                    ; bit 6 = mid-column attr-only flip
+    bne :+
     jsr upload_pan_column
+:
     lda revg2_attr_split
     sta revg_nmi_cnt
     lda revg_attr_lo

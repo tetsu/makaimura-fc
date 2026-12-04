@@ -164,14 +164,14 @@ emu.addEventCallback(function()
         local cx = readWord(CAMERA_X)
         if not check(read(CAMPAIGN_STAGE) == 2 and dt < 60,
             string.format("Stage 2 scroll attr check stalled (stg=%d cx=%d)", read(CAMPAIGN_STAGE), cx)) then return end
-        if cx >= 1 and cx <= 8 then
+        if cx >= 1 and cx <= 4 then
             for r = 1, 7 do
                 local cur = emu.read(0x7c0 + r * 8, emu.memType.nesNametableRam)
                 if not check(cur == initAttrCol0[r], string.format(
                     "Stage 2 left-edge attr clobbered at cx=%d row=%d (got $%02X want $%02X)",
                     cx, r, cur, initAttrCol0[r])) then return end
             end
-        elseif cx >= 9 and cx <= 24 then
+        elseif cx >= 6 and cx <= 20 then
             for r = 1, 7 do
                 local cur = emu.read(0x7c0 + r * 8, emu.memType.nesNametableRam)
                 if not check((cur & 0xcc) == (initAttrCol0[r] & 0xcc), string.format(
