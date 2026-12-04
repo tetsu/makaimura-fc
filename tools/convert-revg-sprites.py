@@ -130,6 +130,12 @@ STATIC_FRAMES += [
 #   $5885 (shape 2, 32x16): Stage 2 Village water-channel stone brick platform (support $04)
 #   $5896 (shape 5, 48x16): Stage 4 & 5 eyeball cluster platform (support $05)
 STATIC_FRAMES += [(0x5878, 7), (0x5885, 2), (0x5896, 5)]
+# Arthur as a frog: the four-frame hop $9779 -> $977F -> $9785 -> $978B (about 5 frames
+# each while he moves). The arcade draws it in palette 0 after loading green into the
+# body pens; these colours are read from the MAME frame (build/revg-magician, t = 601).
+EXTRA_ANIMATIONS += [(0x9779, 3)]
+FROG_FRAMES = {0x9779, 0x977F, 0x9785, 0x978B}
+FROG_PENS = {1: (17, 34, 17), 6: (170, 204, 119), 7: (85, 136, 68), 8: (102, 170, 85)}
 
 
 def load_module(name, path):
@@ -220,7 +226,9 @@ def main():
                 cols = [row[half * 8:half * 8 + 8] for row in drawn]
                 if all(p == 15 for row in cols for p in row):
                     continue
-                rgb = tuple(tuple(None if p == 15 else arcade_rgb[frame["colour"] * 16 + p] for p in row)
+                recolour = FROG_PENS if ptr in FROG_FRAMES else {}
+                rgb = tuple(tuple(None if p == 15 else recolour.get(p, arcade_rgb[frame["colour"] * 16 + p])
+                                  for p in row)
                             for row in cols)
                 pieces.append({"dx": left + half * 8, "dy": top, "rgb": rgb})
         nxt = frame["next"] if frame["next"] in shape_of else ptr

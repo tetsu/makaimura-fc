@@ -4012,55 +4012,42 @@ oz_check_magician:
     lda #60
     sta ob_t0,x
     jsr oz_face_player
-    lda #<rf_4EFB
-    ldy #>rf_4EFB
-    jsr ob_anim
+    lda #0
+    jsr oz_mag_pose
     lda #snd_se_rise
     jmp call_bank8_play_se
 @done:
     rts
 
-; State 0: blink in 60F; State 1: wait 20F & cast frog spell; State 2: wait 20F;
-; State 3: blink out 60F and free. Shootable in states 1-2 for 2,000 pts.
+; Arcade $C256. State 0: hunched pose ($4EFB/$4F03 by facing) blinking in 60F (every
+; other 2F the blank $A4AB); State 1: hunched 20F, then the winged pose ($4F0B/$4F15) and
+; the frog spell; State 2: winged 20F; State 3: hunched, re-faced, blinking out 60F.
 oz_magician:
     lda ob_state,x
-    beq @appear
+    beq @blink
     cmp #1
     beq @windup
     cmp #2
-    bne @vanish
+    bne @blink
     jmp @post_cast
-@vanish:
-    ; State 3: blinking out (60F)
+@blink:
     lda ob_t0,x
-    and #3
-    bne :+
-    lda #2
-    sta ob_flash,x
-:
+    and #2                      ; 0 hunched, 2 the blank $A4AB
+    jsr oz_mag_pose
     dec ob_t0,x
     bne @ret0
+    lda ob_state,x
+    beq :+
     jmp ob_free
-@ret0:
-    rts
-@appear:
-    lda ob_t0,x
-    and #3
-    bne :+
-    lda #2
-    sta ob_flash,x
 :
-    dec ob_t0,x
-    bne @ret0
     lda #1
     sta ob_state,x
     lda #20
     sta ob_t0,x
     lda #ofl_shootable | ofl_harmful
     sta ob_flags,x
-    lda #0
-    sta ob_flash,x
-    jmp oz_face_player
+@ret0:
+    rts
 @windup:
     dec ob_t0,x
     bne @ret0
@@ -4069,9 +4056,8 @@ oz_magician:
     lda #20
     sta ob_t0,x
     jsr oz_face_player
-    lda #<rf_4F03               ; casting pose
-    ldy #>rf_4F03
-    jsr ob_anim
+    lda #1                      ; winged casting pose
+    jsr oz_mag_pose
     ; Spawn frog spell (ok_shot, ob_var=1) horizontally at 1.5 px/F toward player.
     lda ob_xl,x
     sta oz_t0
@@ -4117,10 +4103,23 @@ oz_magician:
     sta ob_t0,x
     lda #0
     sta ob_flags,x
-    lda #<rf_4EFB
-    ldy #>rf_4EFB
-    jsr ob_anim
+    jsr oz_face_player
     lda #snd_se_rise
     jmp call_bank8_play_se
 @out:
     rts
+
+; A = 0 hunched, 1 winged, 2 blank ($A4AB). Arcade tables $4EF3/$4EF7: player to the left -> $4EFB/$4F0B,
+; player to the right -> $4F03/$4F15 (the frames carry their own flips).
+oz_mag_pose:
+    asl a
+    ora ob_dir,x                ; ob_dir 0 right, 1 left
+    tay
+    lda oz_mag_lo,y
+    pha
+    lda oz_mag_hi,y
+    tay
+    pla
+    jmp ob_anim
+oz_mag_lo: .byte <rf_4F03, <rf_4EFB, <rf_4F15, <rf_4F0B, <rf_A4AB, <rf_A4AB
+oz_mag_hi: .byte >rf_4F03, >rf_4EFB, >rf_4F15, >rf_4F0B, >rf_A4AB, >rf_A4AB

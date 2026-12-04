@@ -842,7 +842,8 @@ arcade_hud_length = * - arcade_hud_labels
 ;   ap_clear_seq = 1: walk right at +1.125 px/F for 50 frames (rf_9596 / rf_95F2)
 ;   ap_clear_seq = 2: play $3B (snd_song_clear), hold arcade pose rf_7374 for 60 frames,
 ;                     open castle double doors horizontally in 2 steps ($75B8 -> 50F -> $75C5)
-;   ap_clear_seq = 3: walk right at +1.125 px/F for 70 frames into the castle gate
+;   ap_clear_seq = 3: armour back on ($737E clr $AC), walk right at +1.125 px/F for 70
+;                     frames into the castle gate
 revg_step_clear_seq:
     lda ap_clear_seq
     cmp #1
@@ -894,7 +895,10 @@ revg_step_clear_seq:
 @pose_tick:
     dec ap_clear_timer
     bne @clear_draw
-    ; Arcade $737E: resume walking right for 70 frames into the gate.
+    ; Arcade $737E: clr $AC puts the armour back on a naked Arthur, then he resumes
+    ; walking right ($9895 picks the armoured walk) for 70 frames into the gate.
+    lda #ap_armor_full
+    sta ap_armor
     lda #3
     sta ap_clear_seq
     lda #70                     ; arcade $7383: $46 frames

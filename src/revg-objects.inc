@@ -983,7 +983,7 @@ rp_start_hi:
     .byte >rf_9913, >rf_9927, >rf_9947, >rf_9ABE, >rf_9779, >rf_7374
 ; Kinds that show their first frame only.
 rp_still:
-    .byte 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1
+    .byte 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1
 
 ; A = Arthur's kind this frame.
 rp_choose:
@@ -1140,6 +1140,22 @@ rp_draw_player:
     ldx rp_kind
     lda rp_still,x
     bne @shown
+    ; The frog hops $9779 -> $977F -> $9785 -> $978B only while he moves (arcade
+    ; measurement); standing still he sits on $9779.
+    cpx #rp_kind_frog
+    bne @step
+    lda player_x
+    cmp rp_prev_x
+    bne @step
+    lda player_x+1
+    cmp rp_prev_x+1
+    bne @step
+    lda #<rf_9779
+    sta rp_next
+    lda #>rf_9779
+    sta rp_next+1
+    lda #0
+    sta rp_cnt
 @step:
     lda rp_next
     sta rs_a_next

@@ -3349,42 +3349,31 @@ u_dragon:
 ;     State 2: wait 20F; State 3: blink out 60F and free. Shootable in states 1-2 for 2,000 pts.
 u_magician:
     lda ob_state,x
-    beq @mg_appear
+    beq @mg_blink
     cmp #1
     beq @mg_windup
     cmp #2
-    bne @mg_vanish
+    bne @mg_blink
     jmp @mg_post_cast
-@mg_vanish:
+@mg_blink:
+    ; Arcade $C32D: every other 2F the blank $A4AB while blinking in/out.
     lda ob_t0,x
-    and #3
-    bne :+
-    lda #2
-    sta ob_flash,x
-:
+    and #2                      ; 0 hunched, 2 the blank $A4AB
+    jsr mag_pose
     dec ob_t0,x
     bne @mg_ret
+    lda ob_state,x
+    beq :+
     jmp free_slot
-@mg_ret:
-    rts
-@mg_appear:
-    lda ob_t0,x
-    and #3
-    bne :+
-    lda #2
-    sta ob_flash,x
 :
-    dec ob_t0,x
-    bne @mg_ret
     lda #1
     sta ob_state,x
     lda #20
     sta ob_t0,x
     lda #ofl_alive | ofl_shoot | ofl_touch
     sta ob_flags,x
-    lda #0
-    sta ob_flash,x
-    jmp face_player
+@mg_ret:
+    rts
 @mg_windup:
     dec ob_t0,x
     bne @mg_ret
@@ -3393,9 +3382,8 @@ u_magician:
     lda #20
     sta ob_t0,x
     jsr face_player
-    lda #<rf_4F03               ; casting pose
-    ldy #>rf_4F03
-    jsr set_anim
+    lda #1                      ; winged casting pose ($4F0B/$4F15)
+    jsr mag_pose
     ; Spawn frog spell (ok_shot, ob_var=1) horizontally at 1.5 px/F toward player.
     lda oz_kind_cnt+ok_shot
     cmp #6
@@ -3442,13 +3430,25 @@ u_magician:
     sta ob_t0,x
     lda #0
     sta ob_flags,x
-    lda #<rf_4EFB
-    ldy #>rf_4EFB
-    jsr set_anim
+    jsr face_player
     lda #snd_se_rise
     jmp call_bank8_play_se
 @mg_out:
     rts
+
+; A = 0 hunched, 1 winged, 2 blank $A4AB (arcade $4EF3/$4EF7 by facing; the frames carry their flips).
+mag_pose:
+    asl a
+    ora ob_dir,x                ; ob_dir 0 right, 1 left
+    tay
+    lda mag_pose_lo,y
+    pha
+    lda mag_pose_hi,y
+    tay
+    pla
+    jmp set_anim
+mag_pose_lo: .byte <rf_4F03, <rf_4EFB, <rf_4F15, <rf_4F0B, <rf_A4AB, <rf_A4AB
+mag_pose_hi: .byte >rf_4F03, >rf_4EFB, >rf_4F15, >rf_4F0B, >rf_A4AB, >rf_A4AB
 
 item_anim_lo: .byte <rf_5B0C, <rf_5B12, <rf_5B20, <rf_5B32, <rf_5B40, <rf_5B4E, <rf_5B5C
 item_anim_hi: .byte >rf_5B0C, >rf_5B12, >rf_5B20, >rf_5B32, >rf_5B40, >rf_5B4E, >rf_5B5C
@@ -4085,9 +4085,8 @@ check_magician:
     lda #60
     sta ob_t0,x
     jsr face_player
-    lda #<rf_4EFB
-    ldy #>rf_4EFB
-    jsr set_anim
+    lda #0
+    jsr mag_pose
     lda #snd_se_rise
     jmp call_bank8_play_se
 @cm_done:
