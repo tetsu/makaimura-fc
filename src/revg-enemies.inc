@@ -102,10 +102,6 @@ ok_update_hi:
 ;   sched 1 (knight $03, $5E9F): 20, 20, 20, 20, 20, 20, 20
 ;   sched 2 (ghost  $00, $5E6D): 60, 100, 120, 80, 100, 60, 240
 oz_cd_base: .byte 0, 7, 14, 7
-oz_cd_table:
-    .byte 60, 100, 20, 80, 20, 60, 80
-    .byte 20, 20, 20, 20, 20, 20, 20
-    .byte 60, 100, 120, 80, 100, 60, 240
 
 oz_sch_limit: .byte 2, 3, 3, 1
 
@@ -1000,7 +996,7 @@ oz_sched_spawn:
     clc
     adc oz_cd_idx,x
     tay
-    lda oz_cd_table,y
+    jsr rkt_cd                  ; rank rows (BANK12)
     sta oz_sch_wait,x
     inc oz_cd_idx,x
     lda oz_cd_idx,x
@@ -2085,8 +2081,7 @@ oz_zombie_walk_start:
     sta ob_t1,x
     lda #ofl_shootable | ofl_harmful
     sta ob_flags,x
-    lda #$cf                    ; 0.81 px
-    ldy #0
+    jsr rkt_zombie_v            ; bank4 $52A8 by rank row
     jsr ob_set_vx_dir
     lda #<rf_5316
     ldy #>rf_5316
@@ -2112,7 +2107,6 @@ oz_anim_lr:
 ; --- Crow (type $01, variant 5) --------------------------------------------------------
 ; 0 waiting for the screen, 1 sitting (looks at the player, flies off after its time),
 ; 2 flying 1.25 px with the swing.
-oz_crow_sit_time: .byte 80, 180, 125, 160, 60, 10, 110, 165
 oz_crow_amp: .byte 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 16, 12, 8, 14, 6, 10
 
 oz_crow:
@@ -2123,7 +2117,7 @@ oz_crow:
     jsr oz_random
     and #7
     tay
-    lda oz_crow_sit_time,y
+    jsr rkt_crow
     sta ob_t0,x
     lda #1
     sta ob_state,x
@@ -2237,7 +2231,6 @@ oz_set_y_from_base:
     rts
 
 ; --- Man-eating plant (type $11) ------------------------------------------------------
-oz_plant_waits: .byte 65, 70, 8, 80, 8, 55, 60, 85, 80, 90, 33, 73, 75, 90, 45, 9, 79, 29, 80, 45, 53
 
 oz_plant:
     lda ob_state,x
@@ -2246,7 +2239,7 @@ oz_plant:
     sta ob_flags,x
     lda #1
     sta ob_state,x
-    lda oz_plant_waits
+    jsr rkt_plant_first
     sta ob_t0,x
     lda #0
     sta ob_aux,x
@@ -2315,15 +2308,7 @@ oz_plant:
     ldy #>rf_FD7C
     jsr oz_aimed_shot
     ldx oz_obj
-    inc ob_aux,x
-    ldy ob_aux,x
-    cpy #21
-    bcc :+
-    ldy #0
-    tya
-    sta ob_aux,x
-:
-    lda oz_plant_waits,y
+    jsr rkt_plant_next
     sta ob_t0,x
     lda #1
     sta ob_state,x
@@ -2357,25 +2342,8 @@ oz_pig_set_vel:
     sta ob_aux,x
     tay
     ; Fast horizontal speed (2.25 px = $0240) when ob_by_l bit 0 is set and angle is 0 or 8.
-    lda ob_by_l,x
-    and #1
-    beq @norm_vx
-    cpy #0
-    bne @chk_fast_l
-    lda #$40
-    sta ob_vxf,x
-    lda #$02
-    sta ob_vxi,x
-    jmp @set_vy
-@chk_fast_l:
-    cpy #8
-    bne @norm_vx
-    lda #$c0
-    sta ob_vxf,x
-    lda #$fd
-    sta ob_vxi,x
-    jmp @set_vy
-@norm_vx:
+    jsr rkt_pig_vx              ; right/left: the rank row's speed
+    bcs @set_vy
     lda oz_pig_cos_f,y
     sta ob_vxf,x
     lda oz_pig_cos_i,y
@@ -2608,11 +2576,11 @@ oz_pig:
     lda #ok_shot
     jsr oz_count_kind
     ldx oz_obj
-    cpy #1
+    jsr rkt_pig_cap
     bcs @out_fly
     lda #5
     sta ob_state,x
-    lda #26                     ; $A19E[0]: 26 frames wait before shoot pose
+    jsr rkt_pig_wait            ; $A19E: wait before shoot pose
     sta ob_t0,x
     jsr ob_stop
     jsr oz_face_player
@@ -2816,8 +2784,7 @@ oz_knight:
     jsr oz_random
     and #$80                    ; random initial up/down arc phase
     sta ob_aux,x
-    lda #$10                    ; 1.06 px
-    ldy #1
+    jsr rkt_knight_v            ; $AEC9 by rank row
     jsr ob_set_vx_dir
     lda #<rf_AEB5
     ldy #>rf_AEB5
@@ -2871,16 +2838,13 @@ oz_knight:
 ; Fields: ob_t0 fire timer (+$06), ob_t1 rush timer (+$07), ob_t2 state timer, ob_aux fly
 ; count (+$08, every 8 frames), ob_aux2 its table index, ob_by_l the ground Y, ob_by_h the
 ; power-up count (+$09, every 32 frames), ob_var the power stage (+$0D), ob_step the phase.
-oz_arremer_fire: .byte 90, 100, 220, 130, 160, 180, 200, 120
 oz_arremer_rush: .byte 72, 136, 85, 92, 108, 144, 70, 49
-oz_arremer_flyt: .byte 10, 20, 30, 40, 50, 60
 ; By the power stage: fly 1.75 / 2.0, distance 2.13 / 2.25, dodge 1.13 / 1.38, rush
 ; 2.13 / 2.38 px (8.8).
 oz_arremer_fly_v:   .byte $c0, $00
 oz_arremer_dist_v:  .byte $20, $40
 oz_arremer_dodge_v: .byte $20, $60
 oz_arremer_rush_v:  .byte $20, $60
-oz_arremer_dth:     .byte 85, 77
 
 oz_arremer:
     lda ob_state,x
@@ -2914,15 +2878,17 @@ oz_arremer:
     ; $0003: three hits, the timers from the table of difficulty row 0.
     lda #2
     sta ob_hp,x
-    lda oz_arremer_fire
+    ldy #0
+    jsr rkt_arr_fire
     sta ob_t0,x
     lda oz_arremer_rush
     sta ob_t1,x
-    lda oz_arremer_flyt
+    ldy #0
+    jsr rkt_arr_flyt
     sta ob_aux,x
     lda #1
     sta ob_aux2,x
-    lda #50                     ; 50 x 32 = 1,600 frames
+    jsr rkt_arr_pow             ; x 32 frames ($B61C)
     sta ob_by_h,x
     lda #0
     sta ob_var,x
@@ -2972,7 +2938,7 @@ oz_arremer_walking:
     dec ob_aux,x
     bne :+
     ldy ob_aux2,x
-    lda oz_arremer_flyt,y
+    jsr rkt_arr_flyt
     sta ob_aux,x
     iny
     cpy #6
@@ -2996,7 +2962,7 @@ oz_arremer_walking:
     ; Distance: outside 48-112 px.
     jsr oz_rel_player
     jsr oz_abs_d
-    cmp #48
+    jsr rkt_arr_lo
     bcc :+
     cmp #113
     bcc @done
@@ -3046,8 +3012,7 @@ oz_arremer_walk_anim:
 oz_arremer_threat:
     jsr oz_rel_player
     jsr oz_abs_d
-    ldy ob_var,x
-    cmp oz_arremer_dth,y
+    jsr rkt_arr_dth
     bcc @no
     lda #254 - 12
     sec
@@ -3150,7 +3115,7 @@ oz_arremer_shoot:
     jsr oz_random
     and #7
     tay
-    lda oz_arremer_fire,y
+    jsr rkt_arr_fire
     sta ob_t0,x
     lda ob_step,x
     beq @back_walk
@@ -3637,8 +3602,7 @@ oz_unicorn_walk:
     lda #51
     jsr oz_uni_rnd64
     sta ob_t0,x                 ; next jump or charge
-    lda #22
-    jsr oz_uni_rnd64
+    jsr rkt_uni_t1              ; bank4 $4F23 by rank row
     sta ob_t1,x                 ; next aiming-walk / shot
     jsr oz_uni_seg_t
 oz_unicorn_set_walk_v:
