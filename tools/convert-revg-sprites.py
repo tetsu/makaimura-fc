@@ -138,6 +138,36 @@ FROG_FRAMES = {0x9779, 0x977F, 0x9785, 0x978B}
 FROG_PENS = {1: (17, 34, 17), 6: (170, 204, 119), 7: (85, 136, 68), 8: (102, 170, 85)}
 
 
+# FC extra (opt_vshot): the lance ($9D7B) and dagger ($9DB1) turned to fly up and down.
+# Built from the right-facing frame, rotated a quarter turn and centred on the object point.
+ROTATED_FRAMES = [(0xF101, 0x9D7B, "up"), (0xF102, 0x9D7B, "down"),
+                  (0xF103, 0x9DB1, "up"), (0xF104, 0x9DB1, "down")]
+
+
+def rotated_pieces(src, way):
+    pixels = {}
+    for p in src["pieces"]:
+        for y, row in enumerate(p["rgb"]):
+            for x, c in enumerate(row):
+                if c is not None:
+                    pixels[(p["dx"] + x, p["dy"] + y)] = c
+    turned = {((y, -x) if way == "up" else (-y, x)): c for (x, y), c in pixels.items()}
+    xs = [x for x, _ in turned]
+    ys = [y for _, y in turned]
+    ox = (min(xs) + max(xs) + 1) // 2
+    oy = (min(ys) + max(ys) + 1) // 2
+    turned = {(x - ox, y - oy): c for (x, y), c in turned.items()}
+    left = min(x for x, _ in turned)
+    top = min(y for _, y in turned)
+    pieces = []
+    for px in range(left, max(x for x, _ in turned) + 1, 8):
+        for py in range(top, max(y for _, y in turned) + 1, 16):
+            rgb = tuple(tuple(turned.get((px + x, py + y)) for x in range(8)) for y in range(16))
+            if any(c is not None for row in rgb for c in row):
+                pieces.append({"dx": px, "dy": py, "rgb": rgb})
+    return pieces
+
+
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -249,6 +279,9 @@ def main():
                             for row in cols)
                 pieces.append({"dx": left + half * 8, "dy": top, "rgb": rgb})
         frames[ptr] = {"duration": 255, "next": ptr, "pieces": pieces, "weight": 1.0}
+    for ptr, src, way in ROTATED_FRAMES:
+        frames[ptr] = {"duration": 255, "next": ptr, "pieces": rotated_pieces(frames[src], way),
+                       "weight": 1.0}
 
     # --- palette fit -------------------------------------------------------------------
     import numpy as np

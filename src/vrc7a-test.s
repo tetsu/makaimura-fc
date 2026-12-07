@@ -312,18 +312,9 @@ check_bank:
     sta snd_nmi_missed
     sta in_play_step
     sta title_cursor
-    sta opt_cursor
-    sta opt_invincible
-    sta opt_start_loop
-    sta opt_start_weapon
-    sta opt_no_timer
-    sta opt_lives_idx
-    sta opt_return_to
-    sta opt_air_jump
-    sta opt_sprite_mode
-    lda #1
-    sta opt_start_stage
-    lda #0
+    lda #2
+    jsr select_bank2
+    jsr opt_reset               ; leaves A = 0
 .ifdef REVG_STAGE1
     sta op_stage_song
 .endif
@@ -416,7 +407,7 @@ same_scene:
 :
     cmp #sound_test_scene
     bne :+
-    lda #3
+    lda #sound_test_bank
     jsr select_bank1
     jsr update_sound_test
     jsr call_bank8_audio_tick
@@ -818,7 +809,7 @@ sound_screen:
     lda pad
     and #$04           ; Down+A opens the Bank 8 sound test.
     beq @check_sprite_view
-    lda #3
+    lda #sound_test_bank
     jsr select_bank1
     jsr show_sound_test
     jmp main
@@ -1467,7 +1458,7 @@ update_option_screen:
     ; A == 3: launch Sound Test and return to Option on SELECT.
     lda #1
     sta opt_return_to
-    lda #3
+    lda #sound_test_bank
     jsr select_bank1
     jmp show_sound_test
 @opt_exit:
@@ -1943,6 +1934,14 @@ rs_wep_phase: .res 1            ; round-robin start slot (0..2) for player weapo
 rs_shot_n: .res 1               ; remaining player shot slots in rs_draw_shots loop
 rs_band_b0: .res 1              ; scratch top 16px Y band index for SMART mode
 rs_band_b1: .res 1              ; scratch bottom 16px Y band index for SMART mode
+opt_vshot: .res 1               ; 0 = OFF, 1 = ON (FC extra: Up+B shoots up, Down+B in the air shoots down)
+ps_dir: .res 3                  ; per player shot: 0 = sideways, 1 = up, 2 = down (opt_vshot)
+opt_difficulty: .res 1          ; arcade DIP xor 1: 0 = Normal, 1 = Easy, 2 = Very Difficult, 3 = Difficult
+rk_int: .res 1                  ; arcade $61: rank 0-63, kept across sections
+rk_floor: .res 1                ; arcade $57: the DIP's start value, the floor for deaths
+rk_cur: .res 2                  ; arcade $9B/$9A: in-play rank, 8.8 (rk_cur+1 = integer)
+rk_row: .res 1                  ; (rk_cur+1 & $30) >> 4: the row of the arcade's rank tables
+rk_tick: .res 1                 ; counts play updates; +$006B to rk_cur each time it wraps
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

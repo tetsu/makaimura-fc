@@ -911,6 +911,14 @@ revg_step_clear_seq:
     ; Arcade $7552: award Stage clear BONUS 5000 and advance to course clear.
     lda #50
     jsr ap_add_score
+    lda rk_int                  ; arcade $73A1 -> $6C55: rank +4 for the next section, <= 63
+    clc
+    adc #4
+    cmp #64
+    bcc :+
+    lda #63
+:
+    sta rk_int
     lda #0
     sta ap_clear_seq
     sec                         ; signal call_bank6_clear_seq to call show_course_clear

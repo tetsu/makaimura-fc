@@ -1,5 +1,5 @@
 ; Bank 8 audio diagnostics. Keep the selected IDs independent of playback.
-; The screen runs from Bank 3 ($A000) with Bank 8 at $C000; callers select Bank 3.
+; The screen runs from $A000 (sound_test_bank) with Bank 8 at $C000; callers select it.
 ; Only commit_sound_test, which the NMI calls, stays in the fixed bank.
 .ifdef REVG_STAGE1
 st_song_max = snd_song_max
@@ -13,7 +13,13 @@ st_se_max   = 3
 sound_test_song: .res 1
 sound_test_se: .res 1
 
+.ifdef REVG_STAGE1
+sound_test_bank = 50             ; BANK3 is full with the player
+.segment "BANK50"
+.else
+sound_test_bank = 3
 .segment "BANK3"
+.endif
 show_sound_test:
     jsr blank_display
     jsr call_bank8_audio_init

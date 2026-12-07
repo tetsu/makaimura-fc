@@ -1367,12 +1367,30 @@ title_commit_vram:
     rts
 
 ; --- Option Screen (Bank 2) ---------------------------------------------------
-opt_row_count = 10
+opt_row_count = 12
 .ifdef REVG_STAGE1
 opt_weapon_count = 5
 .else
 opt_weapon_count = 4
 .endif
+
+; Power-on Option values; returns A = 0.
+opt_reset:
+    lda #1
+    sta opt_start_stage
+    lda #0
+    sta opt_cursor
+    sta opt_invincible
+    sta opt_start_loop
+    sta opt_start_weapon
+    sta opt_no_timer
+    sta opt_lives_idx
+    sta opt_return_to
+    sta opt_air_jump
+    sta opt_sprite_mode
+    sta opt_vshot
+    sta opt_difficulty          ; Normal, the arcade's default DIP
+    rts
 
 opt_draw_screen:
     jsr load_menu_patterns
@@ -1521,6 +1539,63 @@ opt_commit_vram:
     inx
     dey
     bne @sm_loop
+
+    ; Row 8: UP DOWN SHOT (OFF / ON )
+    lda opt_row_hi+8
+    sta $2006
+    lda opt_row_val_lo+8
+    sta $2006
+    ldx #0
+    lda opt_vshot
+    beq :+
+    ldx #3
+:
+    jsr opt_write_3
+
+    ; Row 9: DIFFICULTY (EASY / NORMAL / HARD / V HARD)
+    lda opt_row_hi+9
+    sta $2006
+    lda opt_row_val_lo+9
+    sta $2006
+    lda opt_difficulty
+    asl a
+    adc opt_difficulty
+    asl a
+    tax
+    ldy #6
+:
+    lda opt_diff_names,x
+    sta $2007
+    inx
+    dey
+    bne :-
+    rts
+
+; Y bit 1 = left/dec, else inc; 0..3 wrapping.
+; opt_difficulty is stored xor 1 so that 0 (the reset value) is Normal.
+opt_adj_difficulty:
+    lda opt_difficulty
+    eor #1
+    sta opt_difficulty
+    tya
+    and #$02
+    beq :+
+    dec opt_difficulty
+    dec opt_difficulty
+:
+    inc opt_difficulty
+    lda opt_difficulty
+    and #3
+    eor #1
+    sta opt_difficulty
+    lda #1
+    rts
+
+opt_toggle_vshot:
+    lda opt_vshot
+    eor #1
+    sta opt_vshot
+    lda #1
     rts
 
 opt_write_3:
@@ -1572,9 +1647,9 @@ opt_tick:
     and #$90                    ; A ($80) / START ($10)
     beq @stay
     ldx opt_cursor
-    cpx #8
+    cpx #10
     beq @go_sound_test
-    cpx #9
+    cpx #11
     beq @go_exit
     lda #$01                    ; A/START on value row cycles forward
     bne @adjust
@@ -1591,6 +1666,15 @@ opt_tick:
 @adjust:
     tay                         ; Y bit 0 = right/inc, bit 1 = left/dec
     ldx opt_cursor
+    cpx #8
+    bne :+
+    jmp opt_toggle_vshot
+:
+    cpx #9
+    bne :+
+    jmp opt_adj_difficulty
+:
+    cpx #0
     beq @adj_inv
     cpx #1
     beq @adj_stage
@@ -1716,11 +1800,36 @@ opt_tile_x_chr:
 opt_tile_arrow_chr:
     .byte $00, $10, $18, $1c, $1e, $1c, $18, $10, $00, $00, $00, $00, $00, $00, $00, $00 ; > ($39)
 opt_row_hi:
-    .byte $20, $21, $21, $21, $21, $22, $22, $22, $22, $23
+    .byte $20, $20, $20, $21, $21, $21, $21, $22, $22, $22, $22, $23
 opt_row_cur_lo:
-    .byte $c4, $04, $44, $84, $c4, $04, $44, $84, $c4, $04
+    .byte $64, $a4, $e4, $24, $64, $a4, $e4, $24, $64, $a4, $e4, $24
 opt_row_val_lo:
-    .byte $d4, $14, $54, $94, $d4, $14, $54, $94
+    .byte $74, $b4, $f4, $34, $74, $b4, $f4, $34, $74, $b4
+opt_diff_names:                 ; by opt_difficulty (DIP xor 1)
+    fe_glyph 'N'
+    fe_glyph 'O'
+    fe_glyph 'R'
+    fe_glyph 'M'
+    fe_glyph 'A'
+    fe_glyph 'L'
+    fe_glyph 'E'
+    fe_glyph 'A'
+    fe_glyph 'S'
+    fe_glyph 'Y'
+    fe_glyph ' '
+    fe_glyph ' '
+    fe_glyph 'V'
+    fe_glyph ' '
+    fe_glyph 'H'
+    fe_glyph 'A'
+    fe_glyph 'R'
+    fe_glyph 'D'
+    fe_glyph 'H'
+    fe_glyph 'A'
+    fe_glyph 'R'
+    fe_glyph 'D'
+    fe_glyph ' '
+    fe_glyph ' '
 opt_lives_values:
     .byte 3, 5, 9
 opt_spmode_off:
@@ -1791,19 +1900,21 @@ opt_weapon_names:
     fe_glyph 'D'
 .endif
 opt_static_lines:
-    fe_line $206c, "OPTION"
-    fe_line $20c6, "INVINCIBLE"
-    fe_line $2106, "STAGE"
-    fe_line $2146, "LOOP"
-    fe_line $2186, "WEAPON"
-    fe_line $21c6, "TIME LIMIT"
-    fe_line $2206, "LIVES"
-    fe_line $2246, "AIR JUMP"
-    fe_line $2286, "SPRITE MODE"
-    fe_line $22c6, "SOUND TEST"
-    fe_line $2306, "EXIT"
-    fe_line $2346, "UP DOWN  LEFT RIGHT"
-    fe_line $2366, "A START  B EXIT"
+    fe_line $202c, "OPTION"
+    fe_line $2066, "INVINCIBLE"
+    fe_line $20a6, "STAGE"
+    fe_line $20e6, "LOOP"
+    fe_line $2126, "WEAPON"
+    fe_line $2166, "TIME LIMIT"
+    fe_line $21a6, "LIVES"
+    fe_line $21e6, "AIR JUMP"
+    fe_line $2226, "SPRITE MODE"
+    fe_line $2266, "UP DOWN SHOT"
+    fe_line $22a6, "DIFFICULTY"
+    fe_line $22e6, "SOUND TEST"
+    fe_line $2326, "EXIT"
+    fe_line $2366, "UP DOWN  LEFT RIGHT"
+    fe_line $2386, "A START  B EXIT"
     .byte 0
 
 title_grave_row_top:

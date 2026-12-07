@@ -1250,6 +1250,9 @@ rs_torch_lo: .byte <rf_9D45, <rf_9D48, <rf_9D4B, <rf_9D4E
 rs_torch_hi: .byte >rf_9D45, >rf_9D48, >rf_9D4B, >rf_9D4E
 rs_axe_lo: .byte <rf_9D91, <rf_9D94, <rf_9D97, <rf_9D9A
 rs_axe_hi: .byte >rf_9D91, >rf_9D94, >rf_9D97, >rf_9D9A
+; Lance up, lance down, dagger up, dagger down (opt_vshot).
+rs_vshot_lo: .byte <rf_F101, <rf_F102, <rf_F103, <rf_F104
+rs_vshot_hi: .byte >rf_F101, >rf_F102, >rf_F103, >rf_F104
 
 rs_draw_shots:
     lda #ap_max_shots
@@ -1285,6 +1288,21 @@ rs_draw_shots:
     ldy #>rf_9D61
     bne @set
 @flying:
+    lda ps_dir,x                ; up/down lance or dagger (opt_vshot): the turned frames
+    beq @side
+    lda ps_kind,x
+    cmp #ap_weapon_torch
+    bcs @side
+    asl a
+    adc ps_dir,x
+    tay
+    lda rs_vshot_lo-1,y
+    pha
+    lda rs_vshot_hi-1,y
+    tay
+    pla
+    jmp @set
+@side:
     lda ps_kind,x
     cmp #ap_weapon_torch
     beq @spin_torch

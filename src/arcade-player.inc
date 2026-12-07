@@ -275,7 +275,28 @@ ap_init_stage:
     sta ap_next_extend+0
     lda #>ap_extend_first
     sta ap_next_extend+1
+.ifdef REVG_STAGE1
+    ; Arcade $6232/$629A/$6C0E: the difficulty DIP sets the rank and its floor. The
+    ; demos play at Normal.
+    ldx opt_difficulty
+    lda attract_active
+    ora demo_active
+    beq :+
+    ldx #0
+:
+    lda rk_start,x
+    sta rk_int
+    sta rk_floor
+.endif
 @keep_score:
+.ifdef REVG_STAGE1
+    ; Arcade $6C67: each section load and restart plays from the kept rank.
+    lda rk_int
+    sta rk_cur+1
+    lda #0
+    sta rk_cur
+    jsr rk_set_row
+.endif
     lda #ap_state_ground
     sta ap_state
     lda #ap_armor_full
@@ -992,6 +1013,7 @@ ap_update_frame:
     ; The enemies, items and the shot checks of the game build are in Bank 6 (Stage 1)
     ; or Bank 49 (Stage 2).
     jsr ap_select_revg_enemy_bank
+    jsr rk_tick_rank
     jsr revg_enemy_update_vec
     jsr ap_update_shots
     jsr ap_check_hazard
@@ -1034,10 +1056,19 @@ ap_update_frame:
     sta ap_armor
     lda #ap_state_dead
     sta ap_state
+.ifdef REVG_STAGE1
+    lda rk_int                  ; arcade $7115: one rank down, not below the DIP's floor
+    cmp rk_floor
+    beq :+
+    bcc :+
+    dec rk_int
+:
+.else
     lda ap_rank
     beq :+
     dec ap_rank
 :
+.endif
     dec campaign_lives
     bne @retry_hud
     jmp show_game_over
@@ -3037,6 +3068,8 @@ ap_update_shots:
     beq @revg_reclaim
     jmp @next_shot
 :
+    lda ps_dir,x
+    bne @revg_not_lance         ; up/down shots (opt_vshot) fly straight below
     lda ps_kind,x
     cmp #ap_weapon_lance
     beq @revg_straight
@@ -3098,6 +3131,27 @@ ap_update_shots:
     dec ps_x_hi,x
 
 @shot_vert:
+.ifdef REVG_STAGE1
+    lda ps_dir,x
+    beq @side_vert
+    ; Up/down shot: constant speed, no gravity.
+    lda ps_vy,x
+    bmi :+
+    clc
+    adc ps_y,x
+    sta ps_y,x
+    bcc @shot_bounds
+    inc ps_y_hi,x
+    bcs @shot_bounds
+:
+    clc
+    adc ps_y,x
+    sta ps_y,x
+    bcs @shot_bounds
+    dec ps_y_hi,x
+    jmp @shot_bounds
+@side_vert:
+.endif
     lda ps_kind,x
     cmp #ap_weapon_torch
 .ifdef REVG_STAGE1
@@ -3403,6 +3457,11 @@ ap_throw_shot:
     ldy ap_weapon
     tya
     sta ps_kind,x
+    jsr ap_vshot_dir
+    sta ps_dir,x
+    beq :+
+    jmp ap_throw_vshot
+:
     lda player_left
     bne @left
     lda player_x
@@ -3512,6 +3571,106 @@ ap_step_lance:
 @rng2_hi: .byte >(2 * ap_lance_range), >(2 * ap_dagger_range)
 
 ap_revg_max_shots: .byte 3, 3, 2, 3, 2 ; lance, dagger, torch, cross, axe ($9E0F)
+
+; --- Rank (difficulty) -------------------------------------------------------------------
+rk_start: .byte 6, 0, 32, 24    ; by opt_difficulty: Normal, Easy, Very Difficult, Difficult ($6228)
+
+; Arcade $EE15: every 256 updates the in-play rank grows by $006B, its integer kept <= 63.
+rk_tick_rank:
+    inc rk_tick
+    bne rk_done
+    lda rk_cur
+    clc
+    adc #$6b
+    sta rk_cur
+    bcc rk_set_row
+    lda rk_cur+1
+    cmp #63
+    bcs rk_set_row
+    inc rk_cur+1
+rk_set_row:
+    lda rk_cur+1
+    and #$30
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta rk_row
+rk_done:
+    rts
+
+; --- FC extra: up/down shots (opt_vshot) ------------------------------------------------
+ap_vshot_life = 40              ; updates of flight (about 160-200 px)
+ap_vshot_speed: .byte 4, 5, 4, 4, 4 ; lance, dagger, torch, cross, axe
+
+; A = 0 sideways, 1 up (Up held), 2 down (Down held in the air). Keeps X and Y.
+ap_vshot_dir:
+    lda opt_vshot
+    beq @side
+    lda attract_active
+    ora demo_active
+    bne @side
+    lda ap_pad
+    and #$08                    ; Up
+    beq :+
+    lda #1
+    rts
+:
+    lda ap_pad
+    and #$04                    ; Down
+    beq @side
+    lda ap_state
+    cmp #ap_state_air
+    bne @side
+    lda #2
+    rts
+@side:
+    lda #0
+    rts
+
+; Rest of ap_throw_shot for an up/down shot: X = slot, Y = weapon, A = ps_dir.
+; From the player's middle, starting at the head (up) or the feet (down).
+ap_throw_vshot:
+    cmp #2                      ; C set: down
+    lda ap_vshot_speed,y
+    bcs @down
+    eor #$ff
+    clc
+    adc #1
+    sta ps_vy,x
+    lda player_feet
+    sec
+    sbc #26
+    sta ps_y,x
+    lda ap_player_y_hi
+    sbc #0
+    jmp @y_hi
+@down:
+    sta ps_vy,x
+    lda player_feet
+    sta ps_y,x
+    lda ap_player_y_hi
+@y_hi:
+    sta ps_y_hi,x
+    lda #0
+    sta ps_vx,x
+    lda player_x
+    clc
+    adc #7
+    sta ps_x_lo,x
+    sta ps_start_lo,x
+    lda player_x+1
+    adc #0
+    sta ps_x_hi,x
+    sta ps_start_hi,x
+    lda #ap_vshot_life
+    sta ps_timer,x
+    lda #1
+    sta shot_sound_pending
+    lda #ap_shoot_lock_frames
+    sta ap_shoot_lock
+    clc
+    rts
 
 ; X = enemy slot after a shot overlaps its hitbox. Preserve X/Y, C set if
 ; the enemy anchor is in the arcade camera-relative collision window.
