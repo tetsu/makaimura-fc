@@ -144,17 +144,9 @@ rkt_knight_v:
     rts
 rkt_knight_f: .byte $10, $50, $90, $f0
 
-; Zombie walk speed -> A lo, Y hi (bank4 $52A8); one in four walks fast.
+; Zombie walk speed -> A lo, Y hi (bank4 $52A8). The fast variant (frame +$0B = 3) is left out.
 rkt_zombie_v:
-    jsr oz_random
-    and #3
-    cmp #1                      ; C clear (0): the fast list, rows 4-7
-    lda #0
-    bcs :+
-    lda #4
-:
-    ora rk_row
-    tay
+    ldy rk_row
     lda rkt_zombie_f,y
     pha
     lda rkt_zombie_i,y

@@ -3601,7 +3601,7 @@ rk_done:
 
 ; --- FC extra: up/down shots (opt_vshot) ------------------------------------------------
 ap_vshot_life = 40              ; updates of flight (about 160-200 px)
-ap_vshot_speed: .byte 4, 5, 4, 4, 4 ; lance, dagger, torch, cross, axe
+ap_vshot_speed: .byte 4, 5, 3, 4, 3 ; lance, dagger, torch, cross, axe
 
 ; A = 0 sideways, 1 up (Up held), 2 down (Down held in the air). Keeps X and Y.
 ap_vshot_dir:
