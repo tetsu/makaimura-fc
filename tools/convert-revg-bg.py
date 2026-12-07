@@ -63,7 +63,7 @@ CONTRAST_WEIGHT = float(__import__("os").environ.get("REVG_CONTRAST", 2))
 WATER_WEIGHT = 8
 WOOD_WEIGHT = 3             # preserve multi-shade wood grain on graveyard dead trees & forest trunks
 GROUND_PALETTE = 6          # the arcade palette of the grass and earth
-HUD_COLOUR = 0x30          # white arcade HUD text, also the lightest stone colour
+HUD_COLOUR = 0x10          # light grey HUD text, also the lightest stone colour
 # Palette 0 is shared by both halves and the HUD: the HUD colour and a darker grey, so
 # the stone (mountains, tombstones, the gate) keeps two shades everywhere.
 FIXED_COLOURS = (HUD_COLOUR, 0x00)
@@ -83,6 +83,9 @@ TOMBSTONES = [
 SECTION2_ROCKS = [
     (400, 61, 0x586A), (528, 61, 0x586A), (560, 142, 0x586A),
 ]
+# Stage 3 rocks share the cave wall's palette (attribute palette 2 before the swap), so
+# the wall around a rock keeps its colours; the rock is drawn in the wall's lightest shades.
+ROCK_PALETTE = 2
 SPRITE_PALETTE_OFFSET = 0x80   # mj04g.bin: the sprite colours $40-$7F, RRRRGGGG then BBBBxxxx
 TOMBSTONE_WEIGHT = 8
 
@@ -356,15 +359,18 @@ def main():
         allowed = [(1,) if key[1] & 7 == GROUND_PALETTE and not key[4] else zone_palettes[key[3]]
                    for key in unique]
     else:
-        allowed = [zone_palettes[key[3]] for key in unique]
+        # Left to the fit, the Stage 3 rocks took the teal cave palettes (a green square).
+        allowed = [(ROCK_PALETTE,) if args.section == 2 and key[4] else zone_palettes[key[3]]
+                   for key in unique]
+    fixed = FIXED_COLOURS
     palettes, choice, dist = fit_palettes(
-        tiles, weights, allowed, candidates, rgb_lab, FIXED_COLOURS, restarts=args.restarts
+        tiles, weights, allowed, candidates, rgb_lab, fixed, restarts=args.restarts
     )
 
     # Palette 0 starts with the HUD colour (colour 1 of the text); the others go dark to light.
     def lightness(c):
         return lab(NES_RGB[c])[0]
-    palettes[0] = list(FIXED_COLOURS) + sorted(palettes[0][len(FIXED_COLOURS):], key=lightness)
+    palettes[0] = list(fixed) + sorted(palettes[0][len(fixed):], key=lightness)
     for p in palettes[1:]:
         p.sort(key=lightness)
     # The attribute bits: the forest's palettes 4 and 5 are loaded as 2 and 3.

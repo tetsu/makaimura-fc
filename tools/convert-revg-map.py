@@ -52,43 +52,37 @@ def extract_arthur_pin_chr(rom_path: Path, nes_rgb):
 
     # Arcade $6403-$6409: tile $5B, attr $84 -> code $25B, palette 0, flip_x=True, flip_y=False.
     pens = rom.tile(0x25B)
-    # 3-color NES sprite palette: 1=red tip ($16), 2=face tan ($27), 3=silver/lavender armor ($21).
-    # Map by hue so dark lavender armor shadows stay silver/lavender instead of bleeding into red.
-    pin_pal = [0x0F, 0x16, 0x27, 0x21]
+    # Two overlaid 16x16 NES sprites reproduce the arcade's 6 pens:
+    #   layer 0 (sprite palette 0): 1 = black outline, 2 = dark lavender armour, 3 = light lavender armour
+    #   layer 1 (sprite palette 1): 1 = tan face, 2 = red tip
+    layer0 = {1: 1, 7: 2, 8: 2, 6: 3, 12: 3}
+    layer1 = {3: 1, 13: 2}
 
-    def nearest_idx(rgb):
-        r, g, b = rgb
-        if r > 180 and g < 80 and b < 80:
-            return 1  # red pointer tip
-        if r > 120 and g > 80 and r - b > 40:
-            return 2  # Arthur's tan visor/face
-        return 3      # silver/lavender helmet & pin body
+    def nearest(rgb):
+        return min((k for k in nes_rgb if k != 0x0F), key=lambda k: distance(nes_rgb[k], rgb))
 
-    grid = []
-    for y in range(16):
-        row = []
-        for x in range(16):
-            p = pens[y][15 - x]  # flip_x=True
-            if p == 15:
-                row.append(0)
-            else:
-                row.append(nearest_idx(arcade_rgb[p]))
-        grid.append(row)
+    def mix(*pens_):
+        return tuple(sum(arcade_rgb[q][c] for q in pens_) // len(pens_) for c in range(3))
 
-    # Encode left 8x16 tile ($1000) and right 8x16 tile ($1020) in NES 8x16 sprite CHR order.
+    pin_pal = [0x0F, 0x0F, nearest(mix(7, 8)), nearest(mix(6, 12)),
+               0x0F, 0x27, nearest(arcade_rgb[13]), 0x0F]  # $27: nearest-RGB picks grey $10 for the tan face
+
     chr_bytes = []
-    for half in (0, 1):
-        for band in (0, 8):
-            p0, p1 = [], []
-            for y in range(band, band + 8):
-                b0 = b1 = 0
-                for x in range(half * 8, half * 8 + 8):
-                    v = grid[y][x]
-                    b0 = (b0 << 1) | (v & 1)
-                    b1 = (b1 << 1) | ((v >> 1) & 1)
-                p0.append(b0)
-                p1.append(b1)
-            chr_bytes.extend(p0 + p1)
+    for layer in (layer0, layer1):
+        grid = [[layer.get(pens[y][15 - x], 0) for x in range(16)] for y in range(16)]  # flip_x=True
+        # Left 8x16 tile then right 8x16 tile, in NES 8x16 sprite CHR order.
+        for half in (0, 1):
+            for band in (0, 8):
+                p0, p1 = [], []
+                for y in range(band, band + 8):
+                    b0 = b1 = 0
+                    for x in range(half * 8, half * 8 + 8):
+                        v = grid[y][x]
+                        b0 = (b0 << 1) | (v & 1)
+                        b1 = (b1 << 1) | ((v >> 1) & 1)
+                    p0.append(b0)
+                    p1.append(b1)
+                chr_bytes.extend(p0 + p1)
     return chr_bytes, pin_pal
 
 
@@ -317,7 +311,7 @@ def main():
     lines += ["revg_map_tiles:"]
     for t in tiles:
         lines += fmt_bytes(t)
-    total = 1 + 16 + 4 + 64 + 24 + 384 + 24 + 384 + len(tiles) * 16
+    total = 1 + 16 + 8 + 128 + 24 + 384 + 24 + 384 + len(tiles) * 16
     assert total <= 8192, f"Map bank overflow: {total} > 8192"
     lines += [f"    .res $2000 - {total}, $ff", ".endmacro", ""]
 

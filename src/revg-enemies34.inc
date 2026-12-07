@@ -2581,6 +2581,7 @@ u_pillar:
     sta ob_t0,x                 ; upper mouth timer (in 4F ticks)
     jsr @pl_next_t
     sta ob_t1,x                 ; lower mouth timer (in 4F ticks)
+    jmp @pl_still
 @pl_frame:
     lda #0
     sta ob_mirror,x
@@ -2594,16 +2595,10 @@ u_pillar:
     ldy #>rf_5795
     jmp set_anim
 @pl_wait:
+    jsr @pl_still               ; plain stone while waiting (no red/white shimmer)
     jsr in_view
     bcs @pl_ret
-    lda ob_dir,x
-    pha
     jsr face_player
-    pla
-    cmp ob_dir,x
-    beq :+
-    jsr @pl_frame               ; Update visual facing immediately when Arthur crosses pillar!
-:
     jsr calc_dy_player
     lda #48
     jsr abs_dy_le
@@ -2678,7 +2673,7 @@ u_pillar:
 @pl_chk_close2:
     cmp #14
     bne @pl_dec
-    jsr @pl_frame               ; closed pillar for final 14F cooldown
+    jsr @pl_still               ; closed pillar for final 14F cooldown
 @pl_dec:
     dec ob_t2,x
     bne @pl_ret
@@ -2686,7 +2681,20 @@ u_pillar:
     sta ob_state,x
     lda #ofl_alive | ofl_shoot | ofl_touch | ofl_shield
     sta ob_flags,x
-    jmp @pl_frame
+    jmp @pl_still
+; Still stone frame (the white half of the shimmer pair: $5795 / $57A1), re-set every frame so it never cycles.
+@pl_still:
+    lda #0
+    sta ob_mirror,x
+    lda ob_dir,x
+    beq :+
+    lda #<rf_57A1
+    ldy #>rf_57A1
+    jmp set_anim
+:
+    lda #<rf_5795
+    ldy #>rf_5795
+    jmp set_anim
 ; A = 0 (half-open) or 1 (wide-open); ob_step bits 0(upper)/1(lower) pick rf_F001..rf_F006.
 @pl_set_face:
     sta oz_t0

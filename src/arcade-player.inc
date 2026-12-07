@@ -2012,6 +2012,8 @@ ap_zombie_box_crouch_above = 13
 ; 254 - height (the start stands at height 62, feet 192).
 ap_pit_feet = 254 - 32
 ap_jump_vy_max = 5
+ap_air_jump_min_feet = 80       ; mid-air re-jump only while the feet are 80+ px below the screen top
+ap_rise_min_feet = 40           ; a rise ends when the feet reach 40 px (head about at the top)
 ap_step_air:
 .ifdef REVG_STAGE1
     ; $93CA, before every phase: within 10 px of the screen edge the jump loses its
@@ -2051,6 +2053,10 @@ ap_step_air:
     lda ap_pressed
     and #$80
     beq @no_air_jump
+    ; No re-jump near the top of the screen, so Arthur cannot leave it upwards.
+    lda #ap_air_jump_min_feet
+    jsr ap_feet_above_screen
+    bcs @no_air_jump
     jsr ap_held_dir
     sta ap_air_dir
     beq :+
@@ -2115,6 +2121,14 @@ ap_air_rise:
     jsr ap_air_ceiling
     bcs @air_rise_done
 .endif
+    ; Never rise past the top of the screen: start falling there instead.
+    lda #ap_rise_min_feet
+    jsr ap_feet_above_screen
+    bcc :+
+    lda #2
+    sta ap_jump_phase
+    rts
+:
     ; vx += accel, vy -= gravity ($94EA). The rise ends when vy is below the gravity.
     jsr ap_air_table
     lda ap_vx+2
@@ -2145,6 +2159,29 @@ ap_air_rise:
     lda #2
     sta ap_jump_phase
 @air_rise_done:
+    rts
+
+; C = 1 when Arthur's feet are less than A pixels below the top of the screen (or above it).
+ap_feet_above_screen:
+    sta ap_tmp3
+    jsr ap_update_cam_y
+    lda player_feet
+    sec
+    sbc ap_cam_y_lo
+    tay
+    lda ap_player_y_hi
+    sbc ap_cam_y_hi
+    bmi @above
+    bne @below
+    cpy ap_tmp3
+    bcs @below                  ; feet >= A: far enough down
+    sec
+    rts
+@below:
+    clc
+    rts
+@above:
+    sec
     rts
 
 ; The head hits a solid cell while rising: start falling from below it.

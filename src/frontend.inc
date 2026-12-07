@@ -510,7 +510,7 @@ fe_draw_progress_map:
     lda revg_map_pin_chr,x
     sta $2007
     inx
-    cpx #64
+    cpx #128                    ; outline/armour layer ($01/$03) + face/tip layer ($05/$07)
     bne @pin_spr_chr
     ; Shared BG palette ($3F00..$3F0F) and Arthur pin sprite palette 0 ($3F10..$3F13).
     lda #$3f
@@ -529,7 +529,7 @@ fe_draw_progress_map:
     lda revg_map_pin_palette,x
     sta $2007
     inx
-    cpx #4
+    cpx #8
     bne :-
     ; Clear right nametable ($2400..$27FF) so upper half and right padding are clean black.
     lda #$24
@@ -676,19 +676,17 @@ fe_draw_progress_map:
     sta sprites+1
     lda #$03                    ; Tile $03 -> $1020..$103F (right 8x16 half of Arthur pin)
     sta sprites+5
+    lda #$05                    ; Face/tip layer tiles $05/$07 (sprite palette 1)
+    sta sprites+9
+    lda #$07
+    sta sprites+13
     lda #$00                    ; Sprite palette 0
     sta sprites+2
     sta sprites+6
-    lda fe_map_pin_late
-    bne @arm_map_split
-    lda fe_map_pin_y
-    sta sprites+0
-    sta sprites+4
-    lda fe_map_pin_x
-    sta sprites+3
-    clc
-    adc #8
-    sta sprites+7
+    lda #$01
+    sta sprites+10
+    sta sprites+14
+    jsr fe_map_place_pin
 
 @arm_map_split:
     ; Arm VRC7a scanline IRQ at scanline 127 (21 vblank + 127 visible = 148 lines)
@@ -756,33 +754,13 @@ fe_map_tick:
     lsr a
     sta split_address_low
     ; Update blinking 16x16 Arthur pin OAM sprite (8F on / 8F off, matching arcade $6473).
-    lda #$fe
-    sta sprites+0
-    sta sprites+4
     lda fe_idle_lo
     and #$08
-    bne @chk_end
-    lda fe_map_pin_late
-    bne @pin_late
-    lda fe_map_pin_x
-    sec
-    sbc fe_map_scroll_x
-    bcc @chk_end                ; Scrolled off left edge
-    beq @chk_end
-    jmp @pin_show
-@pin_late:
-    lda fe_map_scroll_x
-    cmp #143
-    bcc @chk_end                ; Wait until Castle reaches full view
-    lda fe_map_pin_x
-@pin_show:
-    sta sprites+3
-    clc
-    adc #8
-    sta sprites+7
-    lda fe_map_pin_y
-    sta sprites+0
-    sta sprites+4
+    beq :+
+    jsr fe_map_hide_pin
+    jmp @chk_end
+:
+    jsr fe_map_place_pin
 @chk_end:
     lda fe_idle_hi
     cmp #>286
@@ -796,6 +774,51 @@ fe_map_tick:
     rts
 @stay:
     clc
+    rts
+
+; Put the pin on the panorama. fe_map_pin_x is a screen X at scroll 0 (Stages 1-4) or at
+; scroll 143 (Stages 5-7, fe_map_pin_late), so the map X is pin_x + 143*late; the pin follows
+; the panorama while it scrolls and hides only when it is off the left or right edge.
+fe_map_place_pin:
+    lda fe_map_pin_x
+    ldx fe_map_pin_late
+    beq :+
+    clc
+    adc #143
+:
+    sta map_ptr                 ; map X low
+    lda #0
+    rol a
+    sta map_ptr+1               ; map X high
+    lda map_ptr
+    sec
+    sbc fe_map_scroll_x
+    tax
+    lda map_ptr+1
+    sbc #0
+    bne fe_map_hide_pin         ; off the right edge (or negative)
+    txa
+    beq fe_map_hide_pin
+    cmp #256 - 16 + 1
+    bcs fe_map_hide_pin
+    sta sprites+3
+    sta sprites+11
+    clc
+    adc #8
+    sta sprites+7
+    sta sprites+15
+    lda fe_map_pin_y
+    sta sprites+0
+    sta sprites+4
+    sta sprites+8
+    sta sprites+12
+    rts
+fe_map_hide_pin:
+    lda #$fe
+    sta sprites+0
+    sta sprites+4
+    sta sprites+8
+    sta sprites+12
     rts
 
 ; Per-frame auto-advance timer for GAME OVER screen (240F -> returns C=1).
