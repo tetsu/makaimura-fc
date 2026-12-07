@@ -1639,6 +1639,7 @@ rs_draw_objects:
     tax
     pla
     jsr rs_set_arcade_y
+    jsr rs_unicorn_y_fix
     ; Skip when rs_oy is outside [-48, +255] -> (rs_oy + 48) >= 304.
     lda rs_oy
     clc
@@ -1745,6 +1746,27 @@ rs_draw_objects:
     beq @far1142
     jmp @obj
 @far1142:
+    rts
+
+; The Unicorn frames ($4F7D..) reach 23 px below the object point, 8 px lower than
+; the other grounded enemies (zombie: 15), so on the ground line its hooves sank
+; 8 px into the floor. Raise the drawn Stage 1 (kind 7) / Stage 2 (kind 8) Unicorn
+; 8 px; its logic Y (hits, ground probe, landing) is unchanged. Returns X = rs_obj_i.
+rs_unicorn_y_fix:
+    ldx rs_obj_i
+    lda campaign_stage
+    cmp #3
+    bcs @done
+    adc #6                      ; C clear: stage 1 -> 7, stage 2 -> 8
+    cmp ob_kind,x
+    bne @done
+    lda rs_oy
+    sec
+    sbc #8
+    sta rs_oy
+    bcs @done
+    dec rs_oy+1
+@done:
     rts
 
 ; Classify ob_kind,x for CAP 3 mode (preserves X).

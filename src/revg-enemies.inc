@@ -1459,6 +1459,31 @@ oz_item_set_anim:
 oz_item:
     lda ob_state,x
     bne @landed
+    ; First frame: a pot from an enemy still sunk in the floor (a zombie rising or
+    ; sinking) starts inside the ground; oz_fall would snap it onto the top of the
+    ; buried tile, out of Arthur's reach. Lift it into the top solid tile first.
+    lda ob_t0,x
+    bne @fall
+    inc ob_t0,x
+    jsr oz_on_ground
+    bcc @fall
+@lift:
+    lda ob_yl,x
+    clc
+    adc #16
+    sta ob_yl,x
+    bcc :+
+    inc ob_yh,x
+:
+    jsr oz_on_ground
+    bcs @lift
+    lda ob_yl,x
+    sec
+    sbc #16
+    sta ob_yl,x
+    bcs @fall
+    dec ob_yh,x
+@fall:
     jsr oz_fall
     bcc @out
     inc ob_state,x
@@ -3525,6 +3550,9 @@ oz_unicorn:
     bne @not_wait
     lda #ofl_shootable | ofl_harmful
     sta ob_flags,x
+    lda #<rf_4FAB               ; drawn in the ready stance while it waits
+    ldy #>rf_4FAB
+    jsr ob_anim
     lda ob_xl,x
     sec
     sbc camera_low
@@ -3544,9 +3572,6 @@ oz_unicorn:
     lda #snd_song_boss
     jsr call_bank8_play_song
 :
-    lda #<rf_4FAB               ; grounded ready stance facing left
-    ldy #>rf_4FAB
-    jsr ob_anim
 @out:
     rts
 @not_wait:
