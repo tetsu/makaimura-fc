@@ -3600,8 +3600,8 @@ rk_done:
     rts
 
 ; --- FC extra: up/down shots (opt_vshot) ------------------------------------------------
-ap_vshot_life = 40              ; updates of flight (about 160-200 px)
-ap_vshot_speed: .byte 4, 5, 3, 4, 3 ; lance, dagger, torch, cross, axe
+ap_vshot_life: .byte 48, 38, 40, 26, 40 ; updates of flight: the sideways life for lance, dagger, cross
+ap_vshot_speed: .byte 3, 5, 3, 4, 3 ; lance, dagger, torch, cross, axe
 
 ; A = 0 sideways, 1 up (Up held), 2 down (Down held in the air). Keeps X and Y.
 ap_vshot_dir:
@@ -3663,7 +3663,7 @@ ap_throw_vshot:
     adc #0
     sta ps_x_hi,x
     sta ps_start_hi,x
-    lda #ap_vshot_life
+    lda ap_vshot_life,y
     sta ps_timer,x
     lda #1
     sta shot_sound_pending
