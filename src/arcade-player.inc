@@ -57,6 +57,7 @@ plat_none = 0
 plat_tombstone = 1
 plat_moving_h = 2
 plat_moving_v = 3
+plat_path_h = 5                 ; Arcade support $05 ball platform: looping per-variant move list (span = variant)
 
 item_none = 0
 item_armor = 1
@@ -137,6 +138,7 @@ plat_dy: .res ap_max_plats
 plat_timer: .res ap_max_plats
 plat_phase: .res ap_max_plats
 plat_span: .res ap_max_plats
+plat_frac: .res ap_max_plats    ; plat_path_h: X sub-pixel (1/256 px)
 
 item_type: .res ap_max_items
 item_x_lo: .res ap_max_items
@@ -401,6 +403,7 @@ ap_init_stage:
     sta plat_timer,x
     sta plat_phase,x
     sta plat_y_hi,x
+    sta plat_frac,x
     dex
     bpl :-
 
@@ -1365,7 +1368,7 @@ ap_update_platforms:
 :
     cmp #4                      ; plat_falling (arcade support $03 var 1: drops 3 px/F when stood on)
     beq @do_falling
-    jmp @next_plat
+    jmp @next_plat              ; plat_path_h (Stage 4) is stepped by BANK51 s34::s4_step_path_plats
 @do_falling:
     lda plat_phase,x
     bne @fall_drop
@@ -1462,6 +1465,8 @@ ap_update_platforms:
     jmp @plat_loop
 :
     rts
+
+
 
 ap_carry_player_on_platform:
     lda ap_state
@@ -2815,9 +2820,16 @@ ap_check_support:
     bcs @next_plat_chk
     ; 16-bit vertical crossing: prev_feet <= plat_y + 2 (2px grace for rising platforms)
     ; and player_feet >= plat_y.
-    lda plat_y,x
+    ; Stage 4 ball platforms use the arcade $9E14 box (type $05: height +/-21, $9EB8): a fall
+    ; whose feet are up to 21 px under the top still lands on it.
+    lda plat_type,x
+    cmp #plat_path_h
+    lda #2
+    bcc :+
+    lda #21
+:
     clc
-    adc #2
+    adc plat_y,x
     sta ap_tmp0
     lda plat_y_hi,x
     adc #0

@@ -79,3 +79,28 @@ snd_se_jump_0:
 snd_se_land_0:
     .byte $3e, $00, $3e, $00, $3d, $00, $3d, $00, $3c, $00, $3b, $00
     .byte $3a, $00, $39, $00, $ff
+
+; snd_se_ghost (Z80 cmd $19, 86 frames)
+snd_se_ghost_0:
+    .byte $b5, $16, $01, $b6, $14, $01, $b7, $fc, $00, $b9, $fc, $00
+    .byte $bb, $fa, $00, $bc, $fc, $00, $bd, $fa, $00, $bd, $f5, $00
+    .byte $bd, $f2, $00, $bd, $ee, $00, $bd, $e9, $00, $bd, $ee, $00
+    .byte $bd, $f2, $00, $bd, $f7, $00, $bd, $fa, $00, $bd, $f5, $00
+    .byte $bd, $f0, $00, $bd, $eb, $00, $bd, $e9, $00, $bd, $eb, $00
+    .byte $bd, $f0, $00, $bd, $f5, $00, $be, $f7, $00, $be, $f2, $00
+    .byte $be, $ee, $00, $be, $e6, $00, $be, $e4, $00, $be, $e6, $00
+    .byte $be, $eb, $00, $be, $f0, $00, $be, $f2, $00, $be, $ee, $00
+    .byte $be, $e6, $00, $be, $e2, $00, $bd, $dd, $00, $bd, $e2, $00
+    .byte $bd, $e4, $00, $bd, $e9, $00, $bd, $eb, $00, $bd, $e6, $00
+    .byte $bd, $df, $00, $bd, $d8, $00, $bd, $d3, $00, $bd, $d8, $00
+    .byte $bd, $dd, $00, $bd, $df, $00, $bd, $e4, $00, $bd, $df, $00
+    .byte $bd, $db, $00, $bd, $d6, $00, $bd, $d3, $00, $bd, $d8, $00
+    .byte $bd, $df, $00, $bd, $e4, $00, $bd, $e9, $00, $bd, $e4, $00
+    .byte $bd, $df, $00, $bd, $db, $00, $bc, $d8, $00, $bc, $dd, $00
+    .byte $bc, $e4, $00, $bc, $e9, $00, $bc, $ee, $00, $bc, $eb, $00
+    .byte $bc, $e6, $00, $bc, $e2, $00, $bb, $df, $00, $bb, $e6, $00
+    .byte $bb, $ee, $00, $bb, $f7, $00, $ba, $fc, $00, $ba, $f7, $00
+    .byte $ba, $f2, $00, $ba, $f0, $00, $b9, $eb, $00, $b9, $f5, $00
+    .byte $b9, $fc, $00, $b9, $06, $01, $b8, $0d, $01, $b8, $08, $01
+    .byte $b8, $03, $01, $b8, $fe, $00, $b7, $fc, $00, $b7, $06, $01
+    .byte $b7, $0f, $01, $b7, $1b, $01, $ff

@@ -67,6 +67,26 @@ HUD_COLOUR = 0x10          # light grey HUD text, also the lightest stone colour
 # Palette 0 is shared by both halves and the HUD: the HUD colour and a darker grey, so
 # the stone (mountains, tombstones, the gate) keeps two shades everywhere.
 FIXED_COLOURS = (HUD_COLOUR, 0x00)
+# The forest trunks are two browns in the arcade (85,51,0 and 119,68,0). Left to the fit
+# they became one flat $17, so the forest's palette 5 keeps a dark and a light brown.
+STAGE6_GIRDER_COLOURS = (0x04, 0x00, 0x24)
+STAGE6_ROCK_COLOURS = (0x07, 0x00, 0x37)
+# Arcade cellar shade -> palette index (1-3), dark to light. Greys in these tiles go black.
+STAGE6_GIRDER_SHADES = {(85, 51, 68): 1, (102, 68, 85): 1, (119, 85, 102): 2,
+                        (136, 102, 119): 2, (170, 136, 153): 3}
+STAGE6_ROCK_SHADES = {(68, 51, 51): 1, (102, 85, 68): 1, (119, 102, 85): 2,
+                      (153, 136, 119): 3, (170, 153, 136): 3}
+FOREST_TREE_COLOURS = (0x07, 0x17)
+# $17 is also the nearest NES colour to the dark bark, so palette 5 draws the dark bark as $07.
+FORCED_COLOURS = {(85, 51, 0): 0x07}
+# The big trunks of the leafy forest have four bark shades. Their two light ones become $17,
+# so the mid brown goes dark with the darkest, as the arcade's stripes light against dark.
+BIG_TRUNK_LIGHT = {(153, 85, 0), (170, 119, 68)}
+BIG_TRUNK_FORCED = {(85, 51, 0): 0x07, (119, 68, 0): 0x07}
+# The middle of a big trunk has only the two light shades: the darker of them goes dark.
+BIG_TRUNK_MIDDLE = {(153, 85, 0): 0x07}
+GROUND_COLOURS = (0x0A, 0x17, 0x19)  # palette 1 as the fit chose it before the tree palette
+FOREST_TREE_ROWS = 10      # FC view rows 0-9 hold the trees; the grass starts at row 10
 
 
 # The tombstones are support objects (type $01, shape 3: 2x2 sprites) in the arcade, not
@@ -161,7 +181,8 @@ class Tile16:
                 self.hist[rgb] = self.hist.get(rgb, 0) + 1
 
 
-def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, restarts=40, seed=1):
+def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, restarts=40, seed=1,
+                 tree_colours=(), ground_colours=()):
     """Choose six palettes of three NES colours; return them and each tile's choice.
 
     Palettes 0 and 1 are shared; 2 and 3 are the graveyard's, 4 and 5 the forest's
@@ -186,19 +207,26 @@ def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, resta
     hist = np.array([[t.hist.get(rgb, 0) for rgb in colours] for t in tiles], dtype=float)
     weight = np.array(weights, dtype=float)
     black = d[:, column[BLACK]]
+    # Palette 5 draws the dark bark as $07 (FORCED_COLOURS), so the fit sees the two browns.
+    d5 = d.copy()
+    if tree_colours:
+        for rgb, c in FORCED_COLOURS.items():
+            if rgb in colours:
+                d5[colours.index(rgb), column[c]] = 0
     pair = np.array([[distance(rgb_lab[a], rgb_lab[b]) for b in colours] for a in colours])
     upper = np.triu(np.ones_like(pair), 1)
     lost = CONTRAST_WEIGHT * np.minimum(hist[:, :, None], hist[:, None, :]) * (pair * upper)[None]  # tiles x K x K
 
-    def palette_cost(p):
+    def palette_cost(p, tree=False):
         """Cost of drawing every tile with palette p (one value per tile)."""
-        options = np.stack([black] + [d[:, column[c]] for c in p])            # 4 x K
+        dd = d5 if tree else d
+        options = np.stack([black] + [dd[:, column[c]] for c in p])           # 4 x K
         mapped = options.argmin(axis=0)
         same = (mapped[:, None] == mapped[None, :]).astype(float)
         return hist @ options.min(axis=0) + (lost * same[None]).sum(axis=(1, 2))
 
     def costs(palettes):
-        return np.stack([palette_cost(p) for p in palettes], axis=1)        # tiles x palettes
+        return np.stack([palette_cost(p, i == 5) for i, p in enumerate(palettes)], axis=1)        # tiles x palettes
 
     mask = np.full((len(tiles), 6), np.inf)
     for i, options in enumerate(allowed):
@@ -212,12 +240,17 @@ def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, resta
     best, best_cost = None, None
     for _ in range(restarts):
         palettes = [list(hud_colour) + rng.sample(candidates, 3 - len(hud_colour))]             + [rng.sample(candidates, 3) for _ in range(5)]
+        fixed_of = {0: len(hud_colour), 1: len(ground_colours), 5: len(tree_colours)}
         # Start the other palettes from the colours of a few heavy tiles.
         for p in range(1, 6):
             tile = tiles[rng.choice(heavy)]
             wish = sorted(candidates, key=lambda c: sum(d[colours.index(rgb), column[c]] * n
                                                         for rgb, n in tile.hist.items()))
             palettes[p] = wish[:3]
+        if ground_colours:
+            palettes[1] = list(ground_colours)
+        if tree_colours:
+            palettes[5] = list(tree_colours) + [c for c in palettes[5] if c not in tree_colours][:3 - len(tree_colours)]
         table = costs(palettes)
         cost = total_from(table)
         improved = True
@@ -225,7 +258,7 @@ def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, resta
             improved = False
             for p in range(6):
                 for slot in range(3):
-                    if p == 0 and slot < len(hud_colour):
+                    if slot < fixed_of.get(p, 0):
                         continue
                     for c in candidates:
                         if c in palettes[p]:
@@ -233,7 +266,7 @@ def fit_palettes(tiles, weights, allowed, candidates, rgb_lab, hud_colour, resta
                         old = palettes[p][slot]
                         palettes[p][slot] = c
                         trial = table.copy()
-                        trial[:, p] = palette_cost(palettes[p])
+                        trial[:, p] = palette_cost(palettes[p], p == 5)
                         new = total_from(trial)
                         if new < cost - 1e-6:
                             cost, improved, table = new, True, trial
@@ -252,6 +285,8 @@ def main():
     parser.add_argument("--rom", type=Path, default=Path("reference/makaimurg.zip"))
     parser.add_argument("--section", type=int, default=0)
     parser.add_argument("--preview", type=Path)
+    parser.add_argument("--arcade-preview", type=Path,
+                        help="also write a PNG of the section with the arcade colours")
     parser.add_argument("--swap", type=int, default=97,
                         help="camera column (16 px) where the second zone palettes replace palettes 2-3")
     parser.add_argument("--prefix", default="revg_bg",
@@ -334,6 +369,15 @@ def main():
                     pixels.append(tuple(line))
                 drawn_tiles[key] = Tile16(pixels)
             cells[col][r_index] = key
+    if args.arcade_preview:
+        from PIL import Image
+        image = Image.new("RGB", (width * 16, len(rows) * 16))
+        for col in range(width):
+            for r_index in range(len(rows)):
+                for y, line in enumerate(drawn_tiles[cells[col][r_index]].pixels):
+                    for x, rgb in enumerate(line):
+                        image.putpixel((col * 16 + x, r_index * 16 + y), rgb)
+        image.save(args.arcade_preview)
     unique = list(drawn_tiles)
     tiles = [drawn_tiles[k] for k in unique]
     weights = [0] * len(unique)
@@ -356,17 +400,43 @@ def main():
     if args.section == 0:
         # The ground (arcade palette 6) runs through both halves and the swap, so it always
         # uses palette 1 and looks the same everywhere.
-        allowed = [(1,) if key[1] & 7 == GROUND_PALETTE and not key[4] else zone_palettes[key[3]]
+        # Past the swap, the tiles with bark (the forest trees; those drawn with the ground's
+        # arcade palette only above the grass) take palette 5 and its two browns.
+        low = {key for col in cells for key in col[FOREST_TREE_ROWS:]}
+        def bark(key):
+            return any(r > g > b and r >= 68 for (r, g, b) in tiles[index_of[key]].hist)
+        allowed = [(5,) if key[3] == 1 and (key not in low or key[1] & 7 != GROUND_PALETTE)
+                   and not key[4] and bark(key) else
+                   (1,) if key[1] & 7 == GROUND_PALETTE and not key[4] else zone_palettes[key[3]]
                    for key in unique]
+    elif args.section == 5:
+        # Stage 6: the castle is grey, but the cellar under it has pink girders and tan rock
+        # and ladders. Left to the fit, all of it went grey and the girders vanished into the
+        # dark wall. The grey tiles share palettes 0-1; the girders get 2, the tan tiles 3.
+        def hue(key):
+            hist = tiles[index_of[key]].hist
+            if any(r > g + 25 and b > g + 10 for (r, g, b) in hist):
+                return (2,)
+            if any(r > b + 25 and g > b for (r, g, b) in hist):
+                return (3,)
+            return (0, 1)
+        allowed = [hue(key) for key in unique]
     else:
         # Left to the fit, the Stage 3 rocks took the teal cave palettes (a green square).
         allowed = [(ROCK_PALETTE,) if args.section == 2 and key[4] else zone_palettes[key[3]]
                    for key in unique]
     fixed = FIXED_COLOURS
     palettes, choice, dist = fit_palettes(
-        tiles, weights, allowed, candidates, rgb_lab, fixed, restarts=args.restarts
+        tiles, weights, allowed, candidates, rgb_lab, fixed, restarts=args.restarts,
+        tree_colours=FOREST_TREE_COLOURS if args.section == 0 else (),
+        ground_colours=GROUND_COLOURS if args.section == 0 else (),
     )
 
+    if args.section == 5:
+        # The arcade cellar colours are so grey that the nearest NES colours are greys too;
+        # give the girders a plum, grey and pink and the rock and ladders a brown, grey and tan so they stand out.
+        palettes[2] = list(STAGE6_GIRDER_COLOURS)
+        palettes[3] = list(STAGE6_ROCK_COLOURS)
     # Palette 0 starts with the HUD colour (colour 1 of the text); the others go dark to light.
     def lightness(c):
         return lab(NES_RGB[c])[0]
@@ -380,8 +450,22 @@ def main():
     def indices(tile, palette):
         out = []
         options = [BLACK] + palette
+        shades = set(tile.hist)
+        if BIG_TRUNK_LIGHT <= shades and not shades & set(BIG_TRUNK_FORCED):
+            table = BIG_TRUNK_MIDDLE
+        elif BIG_TRUNK_LIGHT & shades:
+            table = BIG_TRUNK_FORCED
+        else:
+            table = FORCED_COLOURS
+        forced = {rgb: options.index(c) for rgb, c in table.items()
+                  if args.section == 0 and palette is palettes[5]}
+        if args.section == 5 and palette is palettes[2]:
+            forced = STAGE6_GIRDER_SHADES
+        elif args.section == 5 and palette is palettes[3]:
+            forced = STAGE6_ROCK_SHADES
         for row in tile.pixels:
-            out.append([min(range(4), key=lambda i: dist[(rgb, options[i])]) for rgb in row])
+            out.append([forced[rgb] if rgb in forced else
+                        min(range(4), key=lambda i: dist[(rgb, options[i])]) for rgb in row])
         return out
 
     eight = {}            # 8x8 index pattern -> tile id
@@ -451,8 +535,15 @@ def main():
                 return windows
             ids = sorted(worst)
             sub = pixels[ids]
-            diff = (sub[:, None, :] != sub[None, :, :]).sum(axis=2)
-            np.fill_diagonal(diff, 99)
+            # A pixel that turns from a colour to black (or back) counts twice, so shade
+            # variants (the two barks) merge before a shape is lost.
+            diff = ((sub[:, None, :] != sub[None, :, :]).sum(axis=2)
+                    + ((sub[:, None, :] == 0) != (sub[None, :, :] == 0)).sum(axis=2))
+            # Weighted by how often the rarer tile is drawn, so a pattern repeated on screen
+            # (the big trunks' bark) keeps its detail and one-off tiles merge first.
+            use = np.array([usage[t] for t in ids], dtype=float)
+            diff = diff * np.minimum(use[:, None], use[None, :])
+            np.fill_diagonal(diff, np.inf)
             i, j = np.unravel_index(np.argmin(diff), diff.shape)
             keep, drop = (ids[i], ids[j]) if usage[ids[i]] >= usage[ids[j]] else (ids[j], ids[i])
             for t in range(len(rep)):

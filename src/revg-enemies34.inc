@@ -11,6 +11,8 @@ s34_sch_once: .res 5
 s34_fix_used: .res 3            ; Up to 18 fixed enemies -> 3 bytes
 s34_sup_used: .res 2            ; Up to 13 support triggers -> 2 bytes
 s34_drg_head_slot: .res 1       ; Object slot of Dragon head ($ff = none)
+s4_sp_i: .res 1
+s4_sp_n: .res 1
 s34_drg_len: .res 1             ; Remaining body+tail segments (8 down to 0)
 s34_drg_idx: .res 1             ; Head ring buffer write index (0..63)
 s34_drg_seg_slot: .res 8        ; Object slots of segments 1..8 (7 body + 1 tail)
@@ -4204,6 +4206,126 @@ fire_arremer_shot:
 @ar_so:
     rts
 
+; Arcade support $05 ball platforms ($E453/$E3CA): each runs its own looping move list.
+; Runs after Arthur's move, so it carries him here by the whole step (up to 2 px).
+s4_step_path_plats:
+    ldx #0
+@sp_loop:
+    lda plat_type,x
+    cmp #plat_path_h
+    bne @sp_next
+    stx s4_sp_i
+    jsr s4_step_path_plat
+    ldx s4_sp_i
+    cpx ap_riding_plat
+    bne @sp_clear
+    lda ap_state
+    cmp #ap_state_ground
+    bne @sp_clear
+    lda plat_dx,x
+    beq @sp_clear
+    bmi @sp_left
+    sta s4_sp_n
+:
+    jsr ap_move_right_1px
+    dec s4_sp_n
+    bne :-
+    beq @sp_clear
+@sp_left:
+    eor #$ff
+    clc
+    adc #1
+    sta s4_sp_n
+:
+    jsr ap_move_left_1px
+    dec s4_sp_n
+    bne :-
+@sp_clear:
+    ldx s4_sp_i
+    lda #0
+    sta plat_dx,x               ; Carried here: keep the generic carry from ever moving him by it
+@sp_next:
+    inx
+    cpx #ap_max_plats
+    bne @sp_loop
+    rts
+
+; X = platform index.
+s4_step_path_plat:
+    ; Revision G $E3CA: a command is [direction, frames]; the frame that loads it does not move.
+    lda plat_timer,x
+    bne @ph_move
+    ldy plat_span,x
+    lda plat_phase,x
+    and #$7f
+    cmp s4_path_count,y
+    bcc :+
+    lda #0                      ; End of the list: loop back to the first command
+:
+    pha
+    clc
+    adc s4_path_start,y
+    tay
+    pla
+    clc
+    adc #1
+    sta plat_phase,x
+    lda s4_path_cmds,y
+    and #$80                    ; Bit 7 of plat_phase = moving left
+    ora plat_phase,x
+    sta plat_phase,x
+    lda s4_path_cmds,y
+    and #$7f
+    sta plat_timer,x
+    rts
+@ph_move:
+    dec plat_timer,x
+    ldy plat_span,x
+    lda plat_phase,x
+    bmi @ph_left
+    lda plat_frac,x
+    clc
+    adc s4_path_speed_lo,y
+    sta plat_frac,x
+    lda #0
+    adc s4_path_speed_hi,y
+    sta plat_dx,x
+    beq @ph_done
+    clc
+    adc plat_x_lo,x
+    sta plat_x_lo,x
+    bcc @ph_done
+    inc plat_x_hi,x
+    rts
+@ph_left:
+    lda plat_frac,x
+    sec
+    sbc s4_path_speed_lo,y
+    sta plat_frac,x
+    lda #0
+    sbc s4_path_speed_hi,y
+    sta plat_dx,x
+    beq @ph_done
+    clc
+    adc plat_x_lo,x             ; Adding a negative step: carry clear means a borrow
+    sta plat_x_lo,x
+    bcs @ph_done
+    dec plat_x_hi,x
+@ph_done:
+    rts
+
+; Revision G support $05 (ball platform) move lists, bank4 $5A4E/$5A58/$5A66/$5A70.
+; Each byte: bit 7 = left, bits 0-6 = moving frames. Speeds are bank4 $5924-$5960 (8.8 px/F).
+s4_path_count: .byte 4, 6, 4, 8
+s4_path_start: .byte 0, 4, 10, 14
+s4_path_cmds:
+    .byte $80|71, 71, 80, $80|80                                ; var 0
+    .byte 48, $80|48, $80|73, $80|73, 73, 73                    ; var 1
+    .byte $80|80, 80, 37, $80|37                                ; var 2
+    .byte 80, 37, $80|80, $80|37, $80|80, $80|20, 80, 20        ; var 3
+s4_path_speed_lo: .byte $60, $25, $75, $90
+s4_path_speed_hi: .byte $01, $01, $01, $00
+
 ; --- Dynamic Stage 4 eyeball moving platforms (all 16 arcade support $05 entries) ---
 s4_sync_platforms:
     lda campaign_stage
@@ -4211,6 +4333,7 @@ s4_sync_platforms:
     beq :+
     rts
 :
+    jsr s4_step_path_plats
     lda ap_riding_plat
     bmi :+
     rts                         ; Never swap while Arthur is riding a platform
@@ -4289,6 +4412,7 @@ s4_sync_platforms:
     lda #0
     sta plat_dx,x
     sta plat_dy,x
+    sta plat_frac,x
     inx
     cpx #ap_max_plats
     bne @s4_load
@@ -4296,26 +4420,28 @@ s4_sync_platforms:
     rts
 
 s4_plat_zones:
-    ; Zone 0 (Chasm 0: X=128..303, between Island 0 [0..127] and Island 1 [304..399])
-    .byte 2, <136, >136, <184, >184, 80,  0, 0
-    .byte 2, <160, >160, <152, >152, 80, 32, 0
-    .byte 2, <184, >184, <136, >136, 88, 16, 1
-    .byte 2, <208, >208, <104, >104, 88, 48, 1
-    ; Zone 1 (Chasm 1: X=400..527, between Island 1 [304..399] and Island 2 [528..687])
-    .byte 2, <384, >384, <120, >120, 80,  0, 0
-    .byte 2, <416, >416, <184, >184, 80, 32, 1
-    .byte 2, <440, >440, <120, >120, 88, 16, 0
-    .byte 2, <448, >448, <168, >168, 88, 48, 1
-    ; Zone 2 (Chasm 2: X=688..815, between Island 2 [528..687] and Island 3 [816..911])
-    .byte 2, <680, >680, <136, >136, 80,  0, 0
-    .byte 2, <704, >704, <168, >168, 80, 32, 1
-    .byte 2, <720, >720, <104, >104, 88, 16, 0
-    .byte 2, <736, >736, <120, >120, 88, 48, 1
-    ; Zone 3 (Chasm 3: X=912..1135, between Island 3 [816..911] and Island 4 [1136..1359])
-    .byte 2, <920,  >920,  <152, >152, 96,  0, 0
-    .byte 2, <960,  >960,  <120, >120, 96, 32, 1
-    .byte 2, <1008, >1008, <168, >168, 96, 16, 0
-    .byte 2, <1040, >1040, <136, >136, 96, 48, 1
+    ; Revision G section 3 support $05 list (arcade X - 3584; plat_y = 219 - (arcade Y - 512),
+    ; Arthur stands 21 px above the support centre, $9EB8). span = variant, timer/phase start at 0.
+    ; Zone 0
+    .byte plat_path_h, <120, >120, <147, >147, 3, 0, 0   ; var 3, arcade (3704, 584)
+    .byte plat_path_h, <136, >136, <35, >35, 0, 0, 0   ; var 0, arcade (3720, 696)
+    .byte plat_path_h, <168, >168, <99, >99, 2, 0, 0   ; var 2, arcade (3752, 632)
+    .byte plat_path_h, <200, >200, <67, >67, 1, 0, 0   ; var 1, arcade (3784, 664)
+    ; Zone 1
+    .byte plat_path_h, <360, >360, <83, >83, 0, 0, 0   ; var 0, arcade (3944, 648)
+    .byte plat_path_h, <456, >456, <163, >163, 3, 0, 0   ; var 3, arcade (4040, 568)
+    .byte plat_path_h, <504, >504, <83, >83, 1, 0, 0   ; var 1, arcade (4088, 648)
+    .byte plat_path_h, <520, >520, <131, >131, 2, 0, 0   ; var 2, arcade (4104, 600)
+    ; Zone 2
+    .byte plat_path_h, <664, >664, <99, >99, 2, 0, 0   ; var 2, arcade (4248, 632)
+    .byte plat_path_h, <680, >680, <131, >131, 3, 0, 0   ; var 3, arcade (4264, 600)
+    .byte plat_path_h, <696, >696, <51, >51, 1, 0, 0   ; var 1, arcade (4280, 680)
+    .byte plat_path_h, <776, >776, <19, >19, 0, 0, 0   ; var 0, arcade (4360, 712)
+    ; Zone 3
+    .byte plat_path_h, <984, >984, <83, >83, 1, 0, 0   ; var 1, arcade (4568, 648)
+    .byte plat_path_h, <1000, >1000, <179, >179, 3, 0, 0   ; var 3, arcade (4584, 552)
+    .byte plat_path_h, <1032, >1032, <131, >131, 2, 0, 0   ; var 2, arcade (4616, 600)
+    .byte plat_path_h, <1032, >1032, <51, >51, 0, 0, 0   ; var 0, arcade (4616, 680)
 
 ; A = signed Y offset from pillar (6-shot cap + snd_se_efire)
 fire_pillar_shot:

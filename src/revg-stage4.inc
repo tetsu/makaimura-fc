@@ -49,18 +49,18 @@ revg4_desc:
 ; Stage 4 initial eyeball moving platforms (Zone 0, Chasm 0: X=128..303).
 ; Zones 1..3 (Chasms 1..3: X=400..1135) are synced dynamically by BANK51 s34::s4_sync_platforms.
 revg4_plats:
-    .byte 2                             ; plat_moving_h (support $05 var 3, Chasm 0)
-    .word 136, 184
-    .byte 80
-    .byte 2                             ; plat_moving_h (support $05 var 0, Chasm 0)
-    .word 160, 152
-    .byte 80
-    .byte 2                             ; plat_moving_h (support $05 var 2, Chasm 0)
-    .word 184, 136
-    .byte 88
-    .byte 2                             ; plat_moving_h (support $05 var 1, Chasm 0)
-    .word 208, 104
-    .byte 88
+    .byte plat_path_h                   ; support $05 var 3, arcade (3704, 584)
+    .word 120, 147
+    .byte 3
+    .byte plat_path_h                   ; support $05 var 0, arcade (3720, 696)
+    .word 136, 35
+    .byte 0
+    .byte plat_path_h                   ; support $05 var 2, arcade (3752, 632)
+    .word 168, 99
+    .byte 2
+    .byte plat_path_h                   ; support $05 var 1, arcade (3784, 664)
+    .word 200, 67
+    .byte 1
 
 revg4_bg_pal:
     .byte $0f, $10, $00, $17,  $0f, $07, $06, $17

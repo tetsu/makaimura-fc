@@ -780,10 +780,10 @@ fe_map_tick:
 ; scroll 143 (Stages 5-7, fe_map_pin_late), so the map X is pin_x + 143*late; the pin follows
 ; the panorama while it scrolls and hides only when it is off the left or right edge.
 fe_map_place_pin:
+    clc                         ; carry becomes the map X high byte below
     lda fe_map_pin_x
     ldx fe_map_pin_late
     beq :+
-    clc
     adc #143
 :
     sta map_ptr                 ; map X low

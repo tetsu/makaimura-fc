@@ -157,6 +157,7 @@ SE_SPECS = [
     ("snd_se_stomp",  0x0C, 2, 1,    14, 0x80, False),  # Boss stomp (Noise + octave-folded Pulse 2)
     ("snd_se_jump",   0x04, 1, 0xFF, 12, 0x40, False),  # Arthur jump (Pulse 2, sentinel filtered)
     ("snd_se_land",   0x05, 2, 0xFF,  8, 0x80, False),  # Arthur landing (Noise)
+    ("snd_se_ghost",  0x19, 0, 0xFF, 96, 0x80, False),  # Woody Pig / forest ghost emerge (Pulse 1, wavering tone)
 ]
 
 

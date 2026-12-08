@@ -739,13 +739,6 @@ snd_se_kill_0:
     .byte $76, $3e, $00, $76, $40, $00, $75, $41, $00, $74, $43, $00
     .byte $73, $45, $00, $72, $47, $00, $ff
 
-; Forest ghost: a quick upward glide, then a lower, wavering fade.
-snd_se_ghost_0:
-    .byte $77, $e6, $00, $7a, $ce, $00, $7d, $b4, $00, $7d, $a0, $00
-    .byte $7c, $a8, $00, $7b, $b8, $00, $bb, $cc, $00, $ba, $dd, $00
-    .byte $b9, $d2, $00, $b8, $dc, $00, $b7, $ed, $00, $b6, $e4, $00
-    .byte $b5, $ee, $00, $b3, $f9, $00, $b1, $ff, $00, $ff
-
 ; Title START chime (modeled on arcade $35 coin/start bell trill:
 ; C#6 ($63, 1109 Hz) / D6 ($5E, 1175 Hz) alternating every 4 frames on Pulse 1,
 ; with octave-up shimmer echo C#7 ($31) / D7 ($2F) on Pulse 2).

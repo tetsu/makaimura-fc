@@ -1078,7 +1078,10 @@ rp_choose:
     bmi @ground_motion
     lda plat_type,x
     cmp #plat_moving_h
+    beq :+
+    cmp #plat_path_h
     bne @ground_motion
+:
     lda ap_move_dir
     bne @walk
 @stand:

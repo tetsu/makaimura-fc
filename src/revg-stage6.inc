@@ -48,7 +48,7 @@ revg6_desc:
 
 revg6_bg_pal:
     .byte $0f, $10, $00, $08,  $0f, $2d, $00, $10
-    .byte $0f, $2d, $10, $3d,  $0f, $2d, $00, $3d
+    .byte $0f, $04, $00, $24,  $0f, $07, $00, $37
 
 .res $100 - 1 - (* - revg6_header), $ff
 
