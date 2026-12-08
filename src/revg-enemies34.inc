@@ -2906,7 +2906,7 @@ spawn_dragon_boss:
     sta oz_kind_cnt,x
     dex
     bpl :-
-    lda #snd_song_boss
+    lda #snd_song_boss34
     jsr call_bank8_play_song
     jsr alloc
     bcc :+

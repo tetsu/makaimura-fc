@@ -26,7 +26,7 @@ revg7_desc:
     .word revg7_start_y, revg7_cp_y
     .byte 0                             ; 1 vertical page
     .word revg7_start_y
-    .byte snd_song_boss, snd_song_boss
+    .byte snd_song_stage7, snd_song_stage7
     .word revg7_bg_pal, 0
     .word 0, 0
     .word 0, 0

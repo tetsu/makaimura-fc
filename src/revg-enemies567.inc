@@ -2794,7 +2794,7 @@ u_satan:
     bne :+
     lda #1
     sta oz_boss_seen
-    lda #snd_song_boss
+    lda sd_bgm_boss              ; $2E on Stages 5-6, $2A (already playing) on Stage 7
     jsr call_bank8_play_song
     ldx oz_i
 :

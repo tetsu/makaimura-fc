@@ -172,7 +172,6 @@ nes_area_trial_count = 0
 .include "campaign.inc"
 .include "sound-driver.inc"
 .include "arcade-gfx-data.inc"
-.include "arcade-music-data.inc"
 .include "arcade-stage.inc"
 .include "arcade-stage2.inc"
 .include "arcade-stage3.inc"
@@ -180,6 +179,7 @@ nes_area_trial_count = 0
 .include "arcade-stage5.inc"
 .include "arcade-stage6.inc"
 .include "arcade-stage7.inc"
+.include "arcade-music-data.inc"   ; after arcade-stage6.inc, which owns the start of Bank 17
 .include "arcade-player.inc"
 .include "arcade-enemy.inc"
 .include "arcade-draw.inc"

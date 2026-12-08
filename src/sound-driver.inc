@@ -20,7 +20,10 @@ snd_song_name_entry = 10 ; $26: high-score name entry theme
 snd_song_map      = 11  ; $30: Makai progression map / stage start jingle
 snd_song_ending   = 12  ; $32: Loop 2 true ending theme (21s)
 snd_song_loop1_end = 13 ; $1C: Loop 1 illusion ending jingle (4.6s)
-snd_song_max      = 13
+snd_song_boss34   = 14  ; $34: the section 2-3 boss pages
+snd_song_boss56   = 15  ; $2E: the section 4-5 boss pages
+snd_song_stage7   = 16  ; $2A: section 6 (the last boss room)
+snd_song_max      = 16
 
 snd_se_none       = 0
 snd_se_shot      = 1
@@ -662,6 +665,12 @@ snd_balance_fm_accompaniment:
     cpy #snd_song_stage3
     beq @accompaniment
     cpy #snd_song_stage5
+    beq @accompaniment
+    cpy #snd_song_boss34
+    beq @accompaniment
+    cpy #snd_song_boss56
+    beq @accompaniment
+    cpy #snd_song_stage7
     bne @done
 @accompaniment:
     sta snd_tmp1

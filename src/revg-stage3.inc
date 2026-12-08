@@ -26,7 +26,7 @@ revg3_desc:
     .word revg3_start_y, revg3_cp_y     ; Start and checkpoint Y (16-bit FC feet)
     .byte 3                             ; Checkpoint camera Y page (bottom page 3 of 0..3)
     .word revg3_cp_y                    ; Goal Y
-    .byte snd_song_stage3, snd_song_boss
+    .byte snd_song_stage3, snd_song_boss34
     .word revg3_bg_pal, 0
     .word 0, 0
     .word 0, 0

@@ -49,8 +49,10 @@ NOTE_MAX = 0x5F
 VRC7_HZ = 3579545.0 / 72.0
 OPN_FM_HZ = 1500000.0 / 72.0 / 2.0   # 1.5 MHz, prescaler 1/3: f = fnum * this / 2^(20 - block)
 MAX_TICKS = 240 * 600
-DATA_BANKS = (9, 5, 10)        # $8000 banks for the song streams (src/vrc7a-512k.cfg)
-BANK_RESERVED = {9: 1, 5: 1, 10: 0x0AC1}  # Bank 10 already holds arcade-gfx-data.inc + tag
+DATA_BANKS = (9, 5, 10, 17)    # $8000 banks for the song streams (src/vrc7a-512k.cfg)
+# Bank 10 already holds arcade-gfx-data.inc + tag; Bank 17 starts with arcade-stage6.inc
+# (its stage header must stay at $8000, so this file is included after it).
+BANK_RESERVED = {9: 1, 5: 1, 10: 0x0AC1, 17: 0x0700}
 
 # (name, sound commands as (tick, command), looping). The order is the song id - 1
 # (src/sound-driver.inc).
@@ -71,6 +73,9 @@ SONGS = [
     ("map", [(0, 0x30)], False),                  # Makai progression map / start jingle ($30)
     ("ending", [(0, 0x32)], False),               # Loop 2 true ending theme ($32, 21s)
     ("loop1_end", [(0, 0x1C)], False),            # Loop 1 illusion ending jingle ($1C, 4.6s)
+    ("boss34", [(0, 0x34)], True),                # sections 2-3 boss pages
+    ("boss56", [(0, 0x2E)], True),                # sections 4-5 boss pages
+    ("stage7", [(0, 0x2A)], True),                # section 6 (the last boss room)
 ]
 
 # The VRC7 built-in patches (the 2019 die dump, as in Mesen's MesenCore.dll).
@@ -329,10 +334,9 @@ def play(decoder, rom, commands, looping):
     else:
         raise SystemExit(f"commands {commands}: no loop or end in {MAX_TICKS} ticks")
     if looping:
+        # Each channel loops on its own, as in the arcade ($2E has 4608- and 4176-tick loops).
         spans = {stop - start for start, stop in filter(None, loop)}
-        if len(spans) != 1:
-            raise SystemExit(f"commands {commands}: the channels loop over different spans {spans}")
-        if spans.pop() % TICKS_PER_FRAME:
+        if any(span % TICKS_PER_FRAME for span in spans):
             raise SystemExit(f"commands {commands}: the loop is not a whole number of frames")
         return events, loop
     return events, [(None, end + 2 * TICKS_PER_FRAME)] * 6
@@ -496,6 +500,11 @@ def main():
         instruments, notes, marks, first_patch = {}, [], {}, None
         for layer in sorted(layer_start, key=layer_start.get):
             voices = sorted((v for lay, v in use if lay == layer), key=lambda v: -use[(layer, v)])
+            if name == "boss34" and 29 in voices:
+                # The bass (voice 9) sounds longest, but the custom patch belongs to the
+                # lead, voice 29, as in the other boss and stage songs.
+                voices.remove(29)
+                voices.insert(0, 29)
             custom = None
             for voice in voices:
                 opn = OpnVoice(rom[decoder.VOICES + 32 * voice:decoder.VOICES + 32 * voice + 25])
@@ -530,7 +539,7 @@ def main():
                         volume = 3
                     # Ensure gameplay lead custom patches have crisp attack & rich modulation
                     # so leads cut cleanly through the bass/harmony on VRC7.
-                    if name in ("stage", "boss", "stage3", "stage5", "clear", "key"):
+                    if name in ("stage", "boss", "stage3", "stage5", "boss34", "boss56", "stage7", "clear", "key"):
                         patch = bytes([
                             patch[0],
                             patch[1],
@@ -542,17 +551,18 @@ def main():
                             patch[7],
                         ])
                         volume = max(0, volume - 1)
-                    if name in ("stage", "boss", "stage3", "stage5") and voice in (6, 29):
+                    if name in ("stage", "boss", "stage3", "stage5", "boss34", "boss56") and voice in (6, 29):
                         # A 5:2 ratio and half-sine carrier recover both even and odd harmonics.
                         mod_multiplier, mod_level, feedback_and_waveform = 5, 23, 0x10 | 2
                         if name == "stage":
                             # Soften the upper harmonics as the Stage 1/2 notes hold.
                             mod_envelope = (patch[4] & 0xF0) | 4
                             patch = patch[:4] + bytes((mod_envelope,)) + patch[5:]
-                        elif name == "boss":
+                        elif name in ("boss", "boss34", "boss56"):
+                            # Voice 29 is the $2D boss lead too.
                             # The boss stabs need more lower harmonics and less treble.
                             mod_multiplier, mod_level, feedback_and_waveform = 4, 20, 0x10 | 4
-                        if name in ("boss", "stage5"):
+                        if name in ("boss", "boss34", "boss56", "stage5"):
                             volume = max(0, volume - 1)
                         mod_flags = (patch[0] & 0xF0) | mod_multiplier
                         patch = bytes((mod_flags, patch[1], mod_level, feedback_and_waveform)) + patch[4:]
@@ -667,8 +677,8 @@ def main():
         body = [f"; {index + 1} {name}: " + "; ".join(notes)]
         if looping:
             starts = [frame_of(lp[0], origin) for lp in loops if lp]
-            span = next(s - b for b, s in filter(None, loops)) // TICKS_PER_FRAME
-            body.append(f";   loop {span} frames, from frame {', '.join(map(str, starts))}")
+            spans = sorted({(s - b) // TICKS_PER_FRAME for b, s in filter(None, loops)})
+            body.append(f";   loop {'/'.join(map(str, spans))} frames, from frame {', '.join(map(str, starts))}")
         else:
             body.append(f";   {frame_of(stop, origin)} frames")
         size = 0
