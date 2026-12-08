@@ -158,6 +158,10 @@ SE_SPECS = [
     ("snd_se_jump",   0x04, 1, 0xFF, 12, 0x40, False),  # Arthur jump (Pulse 2, sentinel filtered)
     ("snd_se_land",   0x05, 2, 0xFF,  8, 0x80, False),  # Arthur landing (Noise)
     ("snd_se_ghost",  0x19, 0, 0xFF, 96, 0x80, False),  # Woody Pig / forest ghost emerge (Pulse 1, wavering tone)
+    ("snd_se_shot",   0x06, 1, 2,    16, 0x40, False),  # Arthur throw (Pulse 2 + Noise)
+    ("snd_se_hit",    0x0D, 2, 0,    32, 0x80, False),  # Weapon strikes an enemy / tombstone (Noise + Pulse 1)
+    ("snd_se_kill",   0x1B, 0, 0xFF, 24, 0x80, False),  # Enemy defeated (Pulse 1 falling tone)
+    ("snd_se_frog",   0x02, 0, 0xFF, 48, 0x80, False),  # Magician spell turns Arthur into a frog (Pulse 1)
 ]
 
 

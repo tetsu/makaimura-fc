@@ -1334,7 +1334,7 @@ oz_player_contact:
     sta ap_crouch
     sta ap_shoot_lock
     inc campaign_hud_dirty      ; blank HUD weapon slot while transformed
-    lda #snd_se_rise
+    lda #snd_se_frog
     jmp call_bank8_play_se
 @shot_dmg:
     jsr ob_free                 ; a shot is used up
