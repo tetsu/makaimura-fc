@@ -78,6 +78,20 @@ SONGS = [
     ("stage7", [(0, 0x2A)], True),                # section 6 (the last boss room)
 ]
 
+# Built-in patch, volume and transpose per (song, voice) for the later boss songs, set
+# by comparing octave-band levels with MAME recordings of the arcade commands.
+BUILTIN_OVERRIDES = {
+    ("boss34", 9): (7, 3, 0),
+    ("boss56", 8): (7, 3, 12),         # preset 7 sounds an octave low
+    ("boss56", 13): (5, 2, 0),
+    ("stage7", 8): (7, 3, 12),
+    ("stage7", 24): (1, 2, 0),
+}
+# Custom (lead) patch volume per song, from the same comparison.
+LEAD_VOLUME = {"boss34": 2, "stage7": 3}
+# Brighter custom lead per song: modulator level steps removed and feedback.
+LEAD_BRIGHTEN = {"stage7": (14, 7)}
+
 # The VRC7 built-in patches (the 2019 die dump, as in Mesen's MesenCore.dll).
 VRC7_PATCHES = [
     None,
@@ -579,6 +593,11 @@ def main():
                         # FB=6 body, AR=15 for crisp 1F staccato attacks, and ringing release.
                         patch = bytes.fromhex("32 21 12 16 f4 f3 35 14")
                         volume = 3
+                    volume = LEAD_VOLUME.get(name, volume)
+                    if name in LEAD_BRIGHTEN:
+                        steps, feedback = LEAD_BRIGHTEN[name]
+                        level = max(0, (patch[2] & 63) - steps) | (patch[2] & 0xC0)
+                        patch = patch[:2] + bytes((level, (patch[3] & 0xF8) | feedback)) + patch[4:]
                     custom = patch
                     if patch not in patches:
                         patches.append(patch)
@@ -666,6 +685,10 @@ def main():
                     v_bal = min(15, volume + 1)
                     instruments[(layer, voice)] = (13, v_bal, trans)
                     notes.append(f"${layer:04x} voice {voice}: built-in 13 {trans:+d} vol {v_bal} pitch {sounding:.0f}")
+                elif (name, voice) in BUILTIN_OVERRIDES:
+                    inst, v_bal, trans = BUILTIN_OVERRIDES[(name, voice)]
+                    instruments[(layer, voice)] = (inst, v_bal, trans)
+                    notes.append(f"${layer:04x} voice {voice}: built-in {inst} {trans:+d} vol {v_bal} pitch {sounding:.0f}")
                 else:
                     number, transpose = nearest_builtin(patch)
                     # Avoid transposing low melodic voices (e.g. $3A bass voice 13) below C1
