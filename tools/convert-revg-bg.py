@@ -69,6 +69,20 @@ HUD_COLOUR = 0x10          # light grey HUD text, also the lightest stone colour
 FIXED_COLOURS = (HUD_COLOUR, 0x00)
 # The forest trunks are two browns in the arcade (85,51,0 and 119,68,0). Left to the fit
 # they became one flat $17, so the forest's palette 5 keeps a dark and a light brown.
+# Stage 1 lake (arcade palette 5): the blues all take palette 0 colour 3, which only the
+# water uses past the swap and src/revg-background.inc cycles; the foam is the light grey.
+WATER_PALETTE = 5
+WATER_SHADES = {(0, 0, 136): 0x02, (0, 85, 153): 0x02, (0, 136, 170): 0x02, (102, 170, 204): 0x10}
+# Stage 4 lava (arcade palette 4, bottom row from column 80). Every 8 frames the arcade
+# steps colours 1-2 / 3-4 through on+on, on+off, off+on, on+off. Colours 3-4 are told
+# apart here by one step of red. Colours 1-2 are drawn with palette 1 colour 2 ($06),
+# with the steady red, which src/revg-background.inc turns off in the third step; 3-4
+# and the orange are colour 3.
+LAVA_PALETTE = 4
+LAVA_BLINK = [(101, 0, 0), (135, 0, 0)]
+LAVA_COLOURS = (0x07, 0x06, 0x17)
+LAVA_SHADES = {(102, 0, 0): 0x06, (136, 0, 0): 0x06, (101, 0, 0): 0x17, (135, 0, 0): 0x17,
+               (170, 0, 0): 0x06, (187, 51, 0): 0x17}
 STAGE6_GIRDER_COLOURS = (0x04, 0x00, 0x24)
 STAGE6_ROCK_COLOURS = (0x07, 0x00, 0x37)
 # Arcade cellar shade -> palette index (1-3), dark to light. Greys in these tiles go black.
@@ -360,6 +374,9 @@ def main():
                 src = sources[key[0]]
                 arcade_palette = pal_sets[pnum]
                 colours = arcade_palette[8 * (attr & 7):8 * (attr & 7) + 8]
+                if args.section == 3 and attr & 7 == LAVA_PALETTE:
+                    colours = list(colours)
+                    colours[3:5] = LAVA_BLINK
                 pixels = []
                 for y in range(16):
                     sy = 15 - y if attr & 0x20 else y
@@ -405,7 +422,9 @@ def main():
         low = {key for col in cells for key in col[FOREST_TREE_ROWS:]}
         def bark(key):
             return any(r > g > b and r >= 68 for (r, g, b) in tiles[index_of[key]].hist)
-        allowed = [(5,) if key[3] == 1 and (key not in low or key[1] & 7 != GROUND_PALETTE)
+        # The lake takes palette 0, whose colour 3 it cycles.
+        allowed = [(0,) if key[1] & 7 == WATER_PALETTE else
+                   (5,) if key[3] == 1 and (key not in low or key[1] & 7 != GROUND_PALETTE)
                    and not key[4] and bark(key) else
                    (1,) if key[1] & 7 == GROUND_PALETTE and not key[4] else zone_palettes[key[3]]
                    for key in unique]
@@ -432,6 +451,10 @@ def main():
         ground_colours=GROUND_COLOURS if args.section == 0 else (),
     )
 
+    if args.section == 0 and palettes[0][2] != 0x02:
+        raise SystemExit(f"Stage 1 palette 0 is {palettes[0]}: the lake needs $02 as colour 3")
+    if args.section == 3 and sorted(palettes[1]) != sorted(LAVA_COLOURS):
+        raise SystemExit(f"Stage 4 palette 1 is {palettes[1]}, not the lava's {LAVA_COLOURS}")
     if args.section == 5:
         # The arcade cellar colours are so grey that the nearest NES colours are greys too;
         # give the girders a plum, grey and pink and the rock and ladders a brown, grey and tan so they stand out.
@@ -459,6 +482,10 @@ def main():
             table = FORCED_COLOURS
         forced = {rgb: options.index(c) for rgb, c in table.items()
                   if args.section == 0 and palette is palettes[5]}
+        if args.section == 0 and palette is palettes[0]:
+            forced = {rgb: options.index(c) for rgb, c in WATER_SHADES.items()}
+        if args.section == 3 and palette is palettes[1]:
+            forced = {rgb: options.index(c) for rgb, c in LAVA_SHADES.items()}
         if args.section == 5 and palette is palettes[2]:
             forced = STAGE6_GIRDER_SHADES
         elif args.section == 5 and palette is palettes[3]:

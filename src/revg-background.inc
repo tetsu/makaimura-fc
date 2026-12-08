@@ -48,6 +48,10 @@ revg2_tmp1: .res 1
 revg2_tmp2: .res 1
 revg2_tmp3: .res 1
 revg_nmi_cnt: .res 1
+revg_cycle_tick: .res 1         ; Frame count for the Stage 4 lava colour cycle
+revg_lava_colour: .res 1        ; 0, or the colour the NMI writes to $3F00 + revg_cycle_addr
+revg_cycle_addr: .res 1         ; $03 (Stage 1 lake) or $06 (Stage 4 lava)
+revg_tmp_cycle: .res 1
 
 .segment "BANK50"
 ; Per-mode lookup tables indexed by revg_bg_active:
@@ -60,6 +64,11 @@ revg_bg_pat_bank_tbl:
     .byte 0, revg_bg_pattern_bank, revg4_bg_pattern_bank, revg7_bg_pattern_bank, revg2_bg_pattern_bank, revg3_bg_pattern_bank, revg5_bg_pattern_bank, revg6_bg_pattern_bank
 revg_bg_swap_col_tbl:
     .byte 0, revg_bg_swap_column, revg4_bg_swap_column, revg7_bg_swap_column, revg2_bg_swap_column, revg3_bg_swap_column, revg5_bg_swap_column, revg6_bg_swap_column
+; Steps A-D. Lake: the blue waves are bright except in step A ($382A-$382D). Lava:
+; colours 1-2 are off in step C.
+revg_cycle_colours:
+    .byte $01, $11, $11, $11
+    .byte $06, $06, $0f, $06
 revg_bg_pal_lo_tbl:
     .byte 0, <revg_bg_palette, <revg4_bg_palette, <revg7_bg_palette, <revg2_bg_palette, <revg3_bg_palette, <revg5_bg_palette, <revg6_bg_palette
 revg_bg_pal_hi_tbl:
@@ -294,6 +303,38 @@ revg_bg_load_all:
 ; Each frame after the camera moved (ap_pan_camera): queue the tiles of every camera
 ; column entered, swap the palettes at the zone boundary, and copy the next tiles for NMI.
 revg_bg_stream:
+    ; Arcade colour cycling, every 8 frames in 4 steps (measure-revg-bg-anim.lua): the
+    ; Stage 1 lake (palette 5 colours 2-5, $382A-$382D) and the Stage 4 lava (palette 4
+    ; colours 1-4, $3821-$3824). Each is drawn with one BG colour nothing else uses past the
+    ; zone swap; the NMI writes it.
+    lda #0
+    ldx revg_bg_active
+    cpx #2
+    beq @lava
+    cpx #1
+    bne @no_cycle
+    ldy revg_zone               ; The lake is past the Stage 1 swap
+    beq @no_cycle
+    ldy #$03
+    lda #0
+    beq @cycle
+@lava:
+    ldy #$06
+    lda #4
+@cycle:
+    sty revg_cycle_addr
+    sta revg_tmp_cycle
+    inc revg_cycle_tick
+    lda revg_cycle_tick
+    lsr a
+    lsr a
+    lsr a
+    and #3
+    ora revg_tmp_cycle
+    tax
+    lda revg_cycle_colours,x
+@no_cycle:
+    sta revg_lava_colour
     lda revg_bg_active
     bne :+
     rts
@@ -1549,6 +1590,14 @@ revg_upload:
     lda #0
     sta revg_fade_pending
 @no_fade:
+    lda revg_lava_colour        ; Lake / lava colour cycle (set by revg_bg_stream)
+    beq @no_cycle
+    ldx #$3f
+    stx $2006
+    ldx revg_cycle_addr
+    stx $2006
+    sta $2007
+@no_cycle:
     lda revg_pal_pending
     beq @nt_updates
     lda #$3f
