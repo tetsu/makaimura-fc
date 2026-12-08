@@ -257,7 +257,7 @@ upload_campaign_hud:
     sta campaign_hud_dirty
     rts
 @ppu20:
-    ldy hud_nt_hi
+    ldy #$20                    ; Only the game build swaps the HUD nametable (hud_nt_hi)
     sty $2006
     sta $2006
     rts

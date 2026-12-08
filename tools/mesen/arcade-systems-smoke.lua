@@ -31,7 +31,7 @@ end
 
 local function check(cond, code, msg)
     if cond then return true end
-    emu.log(string.format("FAIL(%d) frame=%d phase=%s: %s", code, frame, phase, msg))
+    print(string.format("FAIL(%d) frame=%d phase=%s: %s", code, frame, phase, msg))
     emu.stop(code)
     return false
 end

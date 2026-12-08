@@ -48,10 +48,6 @@ revg2_tmp1: .res 1
 revg2_tmp2: .res 1
 revg2_tmp3: .res 1
 revg_nmi_cnt: .res 1
-revg_cycle_tick: .res 1         ; Frame count for the Stage 4 lava colour cycle
-revg_lava_colour: .res 1        ; 0, or the colour the NMI writes to $3F00 + revg_cycle_addr
-revg_cycle_addr: .res 1         ; $03 (Stage 1 lake) or $06 (Stage 4 lava)
-revg_tmp_cycle: .res 1
 
 .segment "BANK50"
 ; Per-mode lookup tables indexed by revg_bg_active:

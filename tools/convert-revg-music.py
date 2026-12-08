@@ -82,15 +82,18 @@ SONGS = [
 # by comparing octave-band levels with MAME recordings of the arcade commands.
 BUILTIN_OVERRIDES = {
     ("boss34", 9): (7, 3, 0),
-    ("boss56", 8): (7, 3, 12),         # preset 7 sounds an octave low
+    ("boss56", 8): (7, 2, 12),         # preset 7 sounds an octave low
     ("boss56", 13): (5, 2, 0),
     ("stage7", 8): (7, 3, 12),
-    ("stage7", 24): (1, 2, 0),
+    ("stage7", 24): (1, 3, 12),
 }
 # Custom (lead) patch volume per song, from the same comparison.
 LEAD_VOLUME = {"boss34": 2, "stage7": 3}
 # Brighter custom lead per song: modulator level steps removed and feedback.
-LEAD_BRIGHTEN = {"stage7": (14, 7)}
+LEAD_BRIGHTEN = {"stage7": (8, 7), "boss34": (-4, None)}
+# Extra transposition per (song, channel), from MAME recordings of each channel alone.
+# $2A's lead (voice 13) plays on channels 1 and 5; only channel 1 sounds an octave up.
+CHANNEL_TRANSPOSE = {("stage7", 1): 12}
 
 # The VRC7 built-in patches (the 2019 die dump, as in Mesen's MesenCore.dll).
 VRC7_PATCHES = [
@@ -287,6 +290,7 @@ def play(decoder, rom, commands, looping):
     keyed = [False] * 6
     pitch_hi, pitch_lo = [0] * 6, [0] * 6
     events = [[] for _ in range(6)]
+    pending_off = [None] * 6
     latch = 0
     schedule = dict(commands)
     last_slot = targets[commands[-1][1]][1]
@@ -309,14 +313,26 @@ def play(decoder, rom, commands, looping):
                 pitch_lo[chip * 3 + register - 0xA0] = value
         layer = next((ix for ix in decoder.SONG_LAYERS if driver.g(ix, 0)), None)
         for ch in range(6):
+            if pending_off[ch] == t:
+                pending_off[ch] = None
+                if keyed[ch]:
+                    keyed[ch] = False
+                    events[ch].append((t, "off", events[ch][-1][2], events[ch][-1][3], events[ch][-1][4]))
             kind = None
+            pluck = False
             for action in actions[ch]:
                 if action == "off":
+                    if kind == "attack":
+                        # Keyed on and off in the same tick ($34's first channel): the
+                        # YM2203 still starts the note, which then rings out on its
+                        # release. Hold the key for one frame instead.
+                        pluck = True
+                        continue
                     if keyed[ch]:
                         kind = "off"
                     keyed[ch] = False
-                elif keyed[ch]:
-                    kind = kind if kind == "attack" else "legato"
+                elif keyed[ch] and kind != "attack":
+                    kind = "legato"
                 else:
                     kind = "attack"
                     keyed[ch] = True
@@ -327,6 +343,8 @@ def play(decoder, rom, commands, looping):
             if kind == "legato" and events[ch] and events[ch][-1][2] == midi:
                 continue
             events[ch].append((t, kind, midi, voice, layer or last_slot))
+            if pluck:
+                pending_off[ch] = t + TICKS_PER_FRAME
         if looping:
             # Each channel loops from the first event it jumps back to; stop when all have.
             loops = []
@@ -596,7 +614,9 @@ def main():
                     volume = LEAD_VOLUME.get(name, volume)
                     if name in LEAD_BRIGHTEN:
                         steps, feedback = LEAD_BRIGHTEN[name]
-                        level = max(0, (patch[2] & 63) - steps) | (patch[2] & 0xC0)
+                        level = min(63, max(0, (patch[2] & 63) - steps)) | (patch[2] & 0xC0)
+                        if feedback is None:
+                            feedback = patch[3] & 7
                         patch = patch[:2] + bytes((level, (patch[3] & 0xF8) | feedback)) + patch[4:]
                     custom = patch
                     if patch not in patches:
@@ -705,7 +725,10 @@ def main():
         else:
             body.append(f";   {frame_of(stop, origin)} frames")
         size = 0
+        all_instruments = instruments
         for ch in range(6):
+            shift = CHANNEL_TRANSPOSE.get((name, ch), 0)
+            instruments = {k: (n, v, t + shift) for k, (n, v, t) in all_instruments.items()}
             label = f"arc_{name}_ch{ch}"
             channel_marks = marks if ch == 0 else {}      # the patch loads go in channel 0
             if looping and loops[ch]:

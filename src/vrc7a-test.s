@@ -1942,6 +1942,13 @@ rk_floor: .res 1                ; arcade $57: the DIP's start value, the floor f
 rk_cur: .res 2                  ; arcade $9B/$9A: in-play rank, 8.8 (rk_cur+1 = integer)
 rk_row: .res 1                  ; (rk_cur+1 & $30) >> 4: the row of the arcade's rank tables
 rk_tick: .res 1                 ; counts play updates; +$006B to rk_cur each time it wraps
+plat_frac: .res 4               ; ap_max_plats; plat_path_h: X sub-pixel (1/256 px)
+revg_cycle_tick: .res 1         ; Frame count for the Stage 4 lava colour cycle
+revg_lava_colour: .res 1        ; 0, or the colour the NMI writes to $3F00 + revg_cycle_addr
+revg_cycle_addr: .res 1         ; $03 (Stage 1 lake) or $06 (Stage 4 lava)
+revg_tmp_cycle: .res 1
+s4_sp_i: .res 1
+s4_sp_n: .res 1
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

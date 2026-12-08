@@ -45,12 +45,13 @@ $buildDir = Join-Path $PSScriptRoot 'build'
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 $basename = 'vrc7a-test'
 $linkerConfig = 'vrc7a-test.cfg'
-$assembleOptions = @()
+# -g puts every label in the .lbl file, so Mesen tests and debugging can look up addresses.
+$assembleOptions = @('-g')
 $linkOptions = @()
 if ($Hardware) {
     $basename = 'vrc7a-test-512k'
     $linkerConfig = 'vrc7a-512k.cfg'
-    $assembleOptions = @('-D', 'PRG_ROM_UNITS=32')
+    $assembleOptions += @('-D', 'PRG_ROM_UNITS=32')
 }
 $configPath = Join-Path $sourceDir $linkerConfig
 if ($AreaManifest) {

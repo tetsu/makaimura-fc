@@ -101,27 +101,39 @@ emu.addEventCallback(function()
     elseif step == 9 then
         -- Row 6 (AIR JUMP): Down, then Right -> ON.
         -- Row 7 (SPRITE MODE): Down, Right -> SMART, Right -> CAP 3, Left -> SMART.
-        -- Row 8 (SOUND TEST): Down, then A -> enters Sound Test.
+        -- Rows 8-9 (UP DOWN SHOT, DIFFICULTY): pass over them.
+        -- Row 10 (SOUND TEST): Down, then A -> enters Sound Test.
         if stepFrame == 2 then input = {down = true} end
         if stepFrame == 6 then input = {right = true} end
         if stepFrame == 10 then input = {down = true} end
         if stepFrame == 14 then input = {right = true} end
         if stepFrame == 18 then input = {right = true} end
         if stepFrame == 22 then input = {left = true} end
-        if stepFrame == 26 then input = {down = true} end
-        if stepFrame == 30 then input = {a = true} end
-        if stepFrame == 40 then
+        if stepFrame == 26 or stepFrame == 30 or stepFrame == 34 then input = {down = true} end
+        if stepFrame == 38 then input = {a = true} end
+        if stepFrame == 48 then
             if not check(scene == SOUND_TEST, "entered Sound Test from Option") then return end
             nextStep()
         end
     elseif step == 10 then
+        -- Left wraps song 1 -> 16 (stage7 $2A) -> 15 (boss56 $2E) -> 14 (boss34 $34); A plays each.
+        if stepFrame == 2 or stepFrame == 22 or stepFrame == 42 then input = {left = true} end
+        if stepFrame == 8 or stepFrame == 28 or stepFrame == 48 then input = {a = true} end
+        if stepFrame == 18 or stepFrame == 38 or stepFrame == 58 then
+            local want = 16 - (stepFrame - 18) // 20
+            if not check(read(0x7800) == want and read(0x7801) == 1,
+                string.format("Sound Test song %d did not play (id=%d playing=%d)",
+                    want, read(0x7800), read(0x7801))) then return end
+        end
+        if stepFrame == 60 then nextStep() end
+    elseif step == 11 then
         -- SELECT from Sound Test returns to Option screen.
         pulse({select = true}, 2)
         if stepFrame == 12 then
             if not check(scene == OPTION, "SELECT in Sound Test returned to Option") then return end
             nextStep()
         end
-    elseif step == 11 then
+    elseif step == 12 then
         -- B exits Option back to Title (cursor reset to 1P START).
         pulse({b = true}, 2)
         if stepFrame == 12 then
@@ -129,7 +141,7 @@ emu.addEventCallback(function()
             if not check(readNt(0x22e9) == 0xe9, "title cursor reset to 1P START") then return end
             nextStep()
         end
-    elseif step == 12 then
+    elseif step == 13 then
         -- Right+START skips opening and enters Stage 1 with configured options.
         pulse({right = true, start = true}, 2)
         if stepFrame == 20 then
@@ -139,7 +151,7 @@ emu.addEventCallback(function()
             startClock = {read(CLOCK_MIN), read(CLOCK_TENS), read(CLOCK_ONES)}
             nextStep()
         end
-    elseif step == 13 then
+    elseif step == 14 then
         -- Walk into Stage 1 zombies for 360 frames while invincible + timer OFF.
         input = {right = true}
         for slot = 0, 19 do
@@ -166,14 +178,14 @@ emu.addEventCallback(function()
             if not check(sameClock, "TIME LIMIT OFF should freeze clock") then return end
             nextStep()
         end
-    elseif step == 14 then
+    elseif step == 15 then
         -- SELECT returns to Title.
         pulse({select = true}, 2)
         if stepFrame == 12 then
             if not check(scene == TITLE, "SELECT returned to Title") then return end
             nextStep()
         end
-    elseif step == 15 then
+    elseif step == 16 then
         -- Open Option again: Down -> START.
         if stepFrame == 2 then input = {down = true} end
         if stepFrame == 8 then input = {start = true} end
@@ -181,8 +193,8 @@ emu.addEventCallback(function()
             if not check(scene == OPTION, "re-entered Option screen") then return end
             nextStep()
         end
-    elseif step == 16 then
-        -- Cursor was on row 7 (SOUND TEST) -> 3x Down wraps to row 1 (STAGE): 7->8->0->1.
+    elseif step == 17 then
+        -- Cursor was on row 10 (SOUND TEST) -> 3x Down wraps to row 1 (STAGE): 10->11->0->1.
         if stepFrame == 2 or stepFrame == 6 or stepFrame == 10 then input = {down = true} end
         -- STAGE: 4x Right -> Stage 5.
         if stepFrame == 14 or stepFrame == 18 or stepFrame == 22 or stepFrame == 26 then input = {right = true} end
@@ -195,7 +207,7 @@ emu.addEventCallback(function()
             if not check(scene == TITLE, "returned to Title for Stage 5 Loop 2") then return end
             nextStep()
         end
-    elseif step == 17 then
+    elseif step == 18 then
         -- Plain START (no Right) should skip opening and launch Stage 5 Loop 2 directly.
         pulse({start = true}, 2)
         if stepFrame == 24 then

@@ -39,6 +39,16 @@ function Invoke-MesenSuite($SuitePath, $RomPath) {
     return $process.ExitCode
 }
 
+
+function Assert-SuiteAddresses($RomPath, $SuiteNames) {
+    # Fail fast when a test's hardcoded WRAM address no longer matches the ROM's labels.
+    $labelPath = [IO.Path]::ChangeExtension($RomPath, '.lbl')
+    if (!(Test-Path -LiteralPath $labelPath -PathType Leaf)) { return }
+    $paths = $SuiteNames | ForEach-Object { Join-Path $PSScriptRoot "mesen/$_" }
+    & python (Join-Path $PSScriptRoot 'check-mesen-addresses.py') $labelPath @paths
+    if ($LASTEXITCODE -ne 0) { throw "Stale WRAM addresses in the Mesen tests for $([IO.Path]::GetFileName($RomPath))." }
+}
+
 $buildScript = Join-Path $root 'build.ps1'
 $gameRom = Join-Path $root 'build/vrc7a-test-512k.nes'
 $gameSuites = 'revg-boot-flow.lua', 'revg-stage1.lua', 'revg-stage2.lua', 'revg-stage34.lua', 'revg-stage567.lua', 'revg-stage5-terrain.lua', 'revg-options.lua', 'revg-frontend.lua', 'revg-ladder-audio.lua', 'revg-gate-hud-shots.lua', 'revg-enemy-ai.lua', 'revg-shot-buffer.lua', 'revg-cancel-fire.lua', 'revg-bigman-rapid-fire.lua', 'revg-boss-sprites.lua'
@@ -46,6 +56,7 @@ if ($Stage1) {
     # Only the game build: power-on to Stage 1, the boss and the key (real section 0 map).
     if (!$UseBuiltRoms) { $gameRom = (& $buildScript -Hardware -Cc65Bin $Cc65Bin)[0] }
     if (!(Test-Path -LiteralPath $gameRom -PathType Leaf)) { throw "ROM not found: $gameRom." }
+    Assert-SuiteAddresses $gameRom $gameSuites
     foreach ($suiteName in $gameSuites) {
         $exitCode = Invoke-MesenSuite (Join-Path $PSScriptRoot "mesen/$suiteName") $gameRom
         if ($exitCode -ne 0) { throw "$suiteName failed with code $exitCode. See $logDir." }
@@ -159,6 +170,7 @@ foreach ($rom in @($rom32, $rom512)) {
     }
 }
 # The game build (real Stage 1) runs its own route tests.
+Assert-SuiteAddresses $gameRom $gameSuites
 foreach ($suiteName in $gameSuites) {
     $testCount++
     $testName = "vrc7a-test-512k.nes / $suiteName"

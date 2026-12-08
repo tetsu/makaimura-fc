@@ -11,8 +11,6 @@ s34_sch_once: .res 5
 s34_fix_used: .res 3            ; Up to 18 fixed enemies -> 3 bytes
 s34_sup_used: .res 2            ; Up to 13 support triggers -> 2 bytes
 s34_drg_head_slot: .res 1       ; Object slot of Dragon head ($ff = none)
-s4_sp_i: .res 1
-s4_sp_n: .res 1
 s34_drg_len: .res 1             ; Remaining body+tail segments (8 down to 0)
 s34_drg_idx: .res 1             ; Head ring buffer write index (0..63)
 s34_drg_seg_slot: .res 8        ; Object slots of segments 1..8 (7 body + 1 tail)

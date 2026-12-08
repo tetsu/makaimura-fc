@@ -7,6 +7,7 @@ streams for src/sound-driver.inc (BANK8). Asserts every emitted stream is non-si
 """
 
 import argparse
+import math
 import importlib.util
 from pathlib import Path
 from zipfile import ZipFile
@@ -16,6 +17,8 @@ TICKS_PER_FRAME = 4
 # NES NTSC APU pulse base = 1,789,773 / 16 = 111,860.8125 Hz.
 SSG_TO_NES_PERIOD = (1789773.0 / 16.0) / (1500000.0 / 32.0)
 MAX_FRAMES = 48
+STOMP_BOOST = 0
+STOMP_PULSE_BOOST = -6
 
 
 def load_decoder():
@@ -100,6 +103,22 @@ def to_nes_noise_index(ssg_noise: int) -> int:
     return max(0, min(15, int(round(ssg_noise * 15.0 / 31.0))))
 
 
+# NES noise periods in CPU cycles ($400E index 0-15, NTSC).
+NES_NOISE_PERIODS = (4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068)
+
+
+def to_nes_noise_index_by_rate(ssg_noise: int) -> int:
+    """The NES index whose shift rate is nearest 2 x 46,875 Hz / SSG period, on a log scale.
+
+    The linear mapping above puts small SSG periods at the NES's top indices, far brighter
+    than the arcade. The stomp ($0C) uses this one. The factor 2 was measured: against a
+    MAME recording of $0C it matched the octave bands better than 1x (1.5 dB mean error
+    against 2.0 dB over the 38 frames).
+    """
+    target = 1789773.0 / (2.0 * 46875.0 / max(1, ssg_noise))
+    return min(range(16), key=lambda i: abs(math.log(NES_NOISE_PERIODS[i] / target)))
+
+
 def encode_pulse_stream(frames, duty_bits: int = 0x80, vol_boost: int = 3):
     out = []
     last_per = 0x100
@@ -118,7 +137,8 @@ def encode_pulse_stream(frames, duty_bits: int = 0x80, vol_boost: int = 3):
     return out, peak_vol
 
 
-def encode_noise_stream(frames, vol_boost: int = 3, synth_from_tone: bool = False):
+def encode_noise_stream(frames, vol_boost: int = 3, synth_from_tone: bool = False,
+                        noise_index=to_nes_noise_index):
     out = []
     last_idx = 4
     peak_vol = 0
@@ -127,7 +147,7 @@ def encode_noise_stream(frames, vol_boost: int = 3, synth_from_tone: bool = Fals
             vol, ssg_n = noise
             vol = min(15, max(1, vol + vol_boost))
             peak_vol = max(peak_vol, vol)
-            idx = to_nes_noise_index(ssg_n)
+            idx = noise_index(ssg_n)
             last_idx = idx
             out.extend([0x30 | vol, idx])
         elif synth_from_tone and tone is not None:
@@ -154,7 +174,7 @@ SE_SPECS = [
     ("snd_se_death",  0x0F, 0, 0xFF, 28, 0x80, False),  # Boss defeat / death (Z80 tone-only -> Pulse 1)
     ("snd_se_efire",  0x23, 1, 0xFF, 14, 0x40, False),  # Enemy shot (Z80 tone-only -> Pulse 2)
     ("snd_se_rise",   0x17, 1, 0xFF, 16, 0x80, False),  # Zombie rise (Z80 tone-only -> Pulse 2)
-    ("snd_se_stomp",  0x0C, 2, 1,    14, 0x80, False),  # Boss stomp (Noise + octave-folded Pulse 2)
+    ("snd_se_stomp",  0x0C, 2, 1,    38, 0x80, False),  # Boss stomp (Noise + octave-folded Pulse 2)
     ("snd_se_jump",   0x04, 1, 0xFF, 12, 0x40, False),  # Arthur jump (Pulse 2, sentinel filtered)
     ("snd_se_land",   0x05, 2, 0xFF,  8, 0x80, False),  # Arthur landing (Noise)
     ("snd_se_ghost",  0x19, 0, 0xFF, 96, 0x80, False),  # Woody Pig / forest ghost emerge (Pulse 1, wavering tone)
@@ -163,6 +183,17 @@ SE_SPECS = [
     ("snd_se_kill",   0x1B, 0, 0xFF, 24, 0x80, False),  # Enemy defeated (Pulse 1 falling tone)
     ("snd_se_frog",   0x02, 0, 0xFF, 48, 0x80, False),  # Magician spell turns Arthur into a frog (Pulse 1)
 ]
+
+
+# Per-effect overrides: volume boost (APU steps over the SSG volume) and noise mapping.
+# The stomp ($0C, every 32 frames while Astaroth, Big Man and Satan walk) is a 49 Hz SSG
+# tone gated by noise: in a MAME recording a flat rumble 6.9 dB under the $2A music. The
+# default (both channels at 15, linear noise) let the 98 Hz pulse buzz over thin noise.
+# These put the NES octave bands within about 2 dB of the arcade and the level at -6 dB.
+SE_TUNING = {
+    "snd_se_stomp": {"vol_boost": STOMP_BOOST, "pulse_boost": STOMP_PULSE_BOOST,
+                     "noise_index": to_nes_noise_index_by_rate},
+}
 
 
 def fmt_bytes(data):
@@ -193,10 +224,14 @@ def main():
         frames = simulate_se(decoder, rom, cmd, max_f)
         if not frames:
             raise SystemExit(f"SE {label} (${cmd:02x}) produced 0 frames!")
+        tuning = SE_TUNING.get(label, {})
+        boost = tuning.get("vol_boost", 3)
+        noise_index = tuning.get("noise_index", to_nes_noise_index)
+        pulse_boost = tuning.get("pulse_boost", boost)
         if ch_a == 2:
-            s_a, peak_a = encode_noise_stream(frames, synth_from_tone=synth_a)
+            s_a, peak_a = encode_noise_stream(frames, boost, synth_a, noise_index)
         else:
-            s_a, peak_a = encode_pulse_stream(frames, duty)
+            s_a, peak_a = encode_pulse_stream(frames, duty, pulse_boost)
         if peak_a == 0:
             raise SystemExit(f"SE {label}_0 (${cmd:02x}, ch={ch_a}) is completely silent!")
         lines.append(f"; {label} (Z80 cmd ${cmd:02x}, {len(frames)} frames)")
@@ -205,9 +240,9 @@ def main():
         total_bytes += len(s_a)
         if ch_b != 0xFF:
             if ch_b == 2:
-                s_b, peak_b = encode_noise_stream(frames)
+                s_b, peak_b = encode_noise_stream(frames, boost, noise_index=noise_index)
             else:
-                s_b, peak_b = encode_pulse_stream(frames, duty)
+                s_b, peak_b = encode_pulse_stream(frames, duty, pulse_boost)
             if peak_b == 0:
                 raise SystemExit(f"SE {label}_1 (${cmd:02x}, ch={ch_b}) is completely silent!")
             lines.append(f"{label}_1:")

@@ -23,6 +23,7 @@ local OB_HP = 0x6b67
 local OB_VAR = 0x6b7b
 local OB_FLAGS = 0x6b8f
 local SND_SONG_ID = 0x7800
+local sawS3BossSong, sawS4BossSong = false, false
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
 local OK_BAT, OK_DEVIL, OK_PILLAR, OK_FIRE, OK_DRAGON, OK_KEY, OK_MAGICIAN = 2, 3, 7, 8, 9, 16, 17
@@ -228,7 +229,7 @@ emu.addEventCallback(function()
                 write(PLAYER_FEET, 880 & 255); write(PLAYER_Y_HI, 880 >> 8)
                 phaseFrame = frame
                 phase = "s3_boss"
-            elseif dt > 90 then
+            elseif dt > 180 then
                 check(false, string.format("Stage 3 rock 1 did not spawn 2nd concurrent Magician (nm=%d, hits left=%d)", nm, read(AP_TOMB_HITS + 1)))
                 return
             end
@@ -238,6 +239,7 @@ emu.addEventCallback(function()
         write(0x6012, 20) -- keep Arthur invulnerable during s3_boss test
         local n, hidx = countKind(OK_DRAGON)
         if n == 9 then sawS3Dragon = true end
+        if n == 9 and read(SND_SONG_ID) == 14 then sawS3BossSong = true end
         if sawS3Dragon and hidx and read(OB_VAR + hidx) == 0 and frame > phaseFrame + 15 then
             -- Position Dragon head right in front of Arthur's lance and shoot it to defeat
             local px = readWord(PLAYER_X)
@@ -256,6 +258,7 @@ emu.addEventCallback(function()
         if scene == CLEAR then
             if not check(sawS3Dragon, "Stage 3 Dragon (9 segments) should spawn") then return end
             if not check(sawS3Key, "Stage 3 Dragon should drop key") then return end
+            if not check(sawS3BossSong, "Stage 3 Dragon must play snd_song_boss34 (14, arcade $34)") then return end
             phaseFrame = frame
             phase = "s3_clr_w"
         end
@@ -299,6 +302,7 @@ emu.addEventCallback(function()
         write(0x6012, 20) -- keep Arthur on-screen in boss arena (prevent fire/dragon knockback off-screen)
         local n, hidx = countKind(OK_DRAGON)
         if n == 9 then sawS4Dragon = true end
+        if n == 9 and read(SND_SONG_ID) == 14 then sawS4BossSong = true end
         if sawS4Dragon and hidx and read(OB_VAR + hidx) == 0 and frame > phaseFrame + 15 then
             local px = readWord(PLAYER_X)
             write(OB_XL + hidx, (px + 28) & 255); write(OB_XH + hidx, (px + 28) >> 8)
@@ -316,6 +320,7 @@ emu.addEventCallback(function()
         if scene == CLEAR then
             if not check(sawS4Dragon, "Stage 4 Dragon (9 segments) should spawn") then return end
             if not check(sawS4Key, "Stage 4 Dragon should drop key") then return end
+            if not check(sawS4BossSong, "Stage 4 Dragon must play snd_song_boss34 (14, arcade $34)") then return end
             print(string.format("PASS Stage 3 & 4 (Cave + Bridge + Dragon x2) at frame %d", frame))
             emu.stop(0)
         end

@@ -241,7 +241,7 @@ emu.addEventCallback(function()
             local gateOpen = (emu.read(0x06f3, emu.memType.nesNametableRam) == 0 and
                               emu.read(0x0653, emu.memType.nesNametableRam) == 0)
             if not check(sawBoss and sawKey and sawClearSong and gateOpen and read(KEY_COLLECTED) == 1 and cam == 3328,
-                    string.format("clear after taking the key with gate open, clear song and cam==3328 (cam=%d gateOpen=%s)",
+                    string.format("clear after taking the key with gate open, clear song and cam==3328 (boss=%s key=%s song=%s kc=%d cam=%d gateOpen=%s)", tostring(sawBoss), tostring(sawKey), tostring(sawClearSong), read(KEY_COLLECTED),
                         cam, tostring(gateOpen))) then return end
             clearFrame = frame
             phase = "clear"

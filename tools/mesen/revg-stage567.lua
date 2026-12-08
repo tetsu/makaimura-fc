@@ -30,6 +30,7 @@ local OB_HP = 0x6b67
 local OB_VAR = 0x6b7b
 local OB_FLAGS = 0x6b8f
 local SND_SONG_ID = 0x7800
+local sawS5BossSong, sawS6BossSong, s5Song = false, false, nil
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
 local OK_SATAN, OK_SKULL, OK_ASTAROTH, OK_KEY = 5, 7, 10, 17
@@ -170,6 +171,8 @@ emu.addEventCallback(function()
         end
     elseif phase == "s5_satan" then
         write(AP_ARMOR, 2)
+        s5Song = read(SND_SONG_ID)
+        if s5Song == 15 then sawS5BossSong = true end
         local nsat, sidx = countKind(OK_SATAN)
         if nsat > 0 then
             sawS5Satan = true
@@ -204,6 +207,7 @@ emu.addEventCallback(function()
     elseif phase == "s5_clear" then
         if scene == CLEAR then
             if not check(sawS5Satan and sawS5Key, "Stage 5 must defeat Satan and collect Key") then return end
+            if not check(sawS5BossSong, string.format("Stage 5 Satan must play snd_song_boss56 (15, arcade $2E), got %d", s5Song or -1)) then return end
             phaseFrame = frame
             phase = "s5_clear_w"
         end
@@ -261,6 +265,7 @@ emu.addEventCallback(function()
         end
     elseif phase == "s6_satans" then
         write(AP_ARMOR, 2)
+        if read(SND_SONG_ID) == 15 then sawS6BossSong = true end
         if frame == phaseFrame + 2 then
             if not check(read(0x70) == 1 and read(0x17) == 0x1e and read(0x18) == 0x1f and read(0x19) == 0x1b,
                 string.format("Stage 6 vertical checkpoint must reset clock to 3:40 (cp=%d clk=%02X:%02X%02X)",
@@ -299,6 +304,7 @@ emu.addEventCallback(function()
     elseif phase == "s6_clear" then
         if scene == CLEAR then
             if not check(sawS6TwoSatans and sawS6Key, "Stage 6 must defeat 2x Satan and collect Key") then return end
+            if not check(sawS6BossSong, "Stage 6 Satans must play snd_song_boss56 (15, arcade $2E)") then return end
             phaseFrame = frame
             phase = "s6_clear_w"
         end
@@ -313,6 +319,8 @@ emu.addEventCallback(function()
             if not check(read(PAN_Y_PAGE) == 0, "Stage 7 must be 1 vertical page") then return end
             if not check(read(REVG_BG_ACTIVE) == 3, "Stage 7 must use revg_bg_active=3") then return end
             if not check(countArcadeBgTiles(0x000) > 100, "Stage 7 nametable must have throne BG tiles") then return end
+            if not check(read(SND_SONG_ID) == 16,
+                string.format("Stage 7 must play snd_song_stage7 (16, arcade $2A), got %d", read(SND_SONG_ID))) then return end
             -- First verify Lance CANNOT damage Astaroth
             write(AP_WEAPON, WPN_LANCE)
             phaseFrame = frame

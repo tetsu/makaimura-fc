@@ -2794,7 +2794,12 @@ u_satan:
     bne :+
     lda #1
     sta oz_boss_seen
-    lda sd_bgm_boss              ; $2E on Stages 5-6, $2A (already playing) on Stage 7
+    ; This code runs from Bank 18 (Stage 7's map bank), so sd_bgm_boss would read the
+    ; Stage 7 descriptor. Stage 7 keeps $2A playing; Stages 5-6 switch to $2E.
+    lda campaign_stage
+    cmp #7
+    beq :+
+    lda #snd_song_boss56
     jsr call_bank8_play_song
     ldx oz_i
 :

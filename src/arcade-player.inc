@@ -138,7 +138,6 @@ plat_dy: .res ap_max_plats
 plat_timer: .res ap_max_plats
 plat_phase: .res ap_max_plats
 plat_span: .res ap_max_plats
-plat_frac: .res ap_max_plats    ; plat_path_h: X sub-pixel (1/256 px)
 
 item_type: .res ap_max_items
 item_x_lo: .res ap_max_items
@@ -179,6 +178,8 @@ ap_boss_dir: .res 1             ; $60A8
 ap_boss_timer: .res 1           ; $60A9
 ap_boss_flash: .res 1           ; $60AA
 ap_key_collected: .res 1        ; $60AB
+.assert ap_key_collected = $60ab, lderror, "WRAM layout shifted: Mesen tests read fixed addresses; append new WRAM at the end of vrc7a-test.s"
+.assert ap_max_plats = 4, error, "plat_frac in vrc7a-test.s is sized for 4 platforms"
 
 ; Task 4-2 extensions ($60AC+): 16-bit Y coordinates & score/extend state
 ap_player_y_hi: .res 1          ; $60AC
