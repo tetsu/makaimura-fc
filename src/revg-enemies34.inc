@@ -4093,8 +4093,18 @@ check_magician:
     lda #60
     sta ob_t0,x
     jsr face_player
-    lda #0
-    jsr mag_pose
+    ; Hunched pose (mag_pose 0). mag_pose is in BANK15, which isn't mapped while this
+    ; BANK51 code runs (the Stage 3 map bank is at $8000), so pick the frame here.
+    lda ob_dir,x                ; 0 right, 1 left
+    bne @cm_left
+    lda #<rf_4F03
+    ldy #>rf_4F03
+    jmp @cm_pose
+@cm_left:
+    lda #<rf_4EFB
+    ldy #>rf_4EFB
+@cm_pose:
+    jsr set_anim
     lda #snd_se_rise
     jmp call_bank8_play_se
 @cm_done:

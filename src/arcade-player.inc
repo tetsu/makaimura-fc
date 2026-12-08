@@ -2774,6 +2774,10 @@ ap_check_support:
     ;   Stage 2 Tower ($03, 64x16 rf_5878): +/-31 px (full 63)
     ;   Stage 4 & 5 ($05, 48x16 rf_5896):   +/-26 px (full 53)
     ;   Stage 1 raft ($02) & Stage 2 water bricks ($04): +/-16 px (full 33)
+.ifndef REVG_STAGE1
+    lda #12                     ; The prototype courses keep their 25 px supports
+    ldy #25
+.else
     lda #16
     ldy #33
     pha
@@ -2799,6 +2803,7 @@ ap_check_support:
     bne @plat_w_ready
 @plat_w_default:
     pla
+.endif
 @plat_w_ready:
     sta ap_tmp2                 ; half-width
     sty ap_loop_idx             ; full width + 1

@@ -514,8 +514,8 @@ terrain_nmi:
     cmp #2
     beq @arm_irq
     cmp #4
-    beq @arm_irq
 .ifdef REVG_STAGE1
+    beq @arm_irq
     lda fe_map_active
     beq @no_irq
     ; Delay 12 cycles (+36 PPU dots) so hud_irq's final $2006 write lands cleanly in
@@ -527,7 +527,7 @@ terrain_nmi:
     nop
     nop
 .else
-    bne @no_irq
+    bne @no_irq                 ; Fall through on scene 4: a taken branch delays the HUD split
 .endif
 @arm_irq:
     lda #2              ; One IRQ in scanline mode, then disable on ack.

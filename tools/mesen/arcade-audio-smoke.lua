@@ -143,12 +143,6 @@ emu.addEventCallback(function()
         if phaseFrame == 48 then
             check(sawShotSe, 13, "shot SE did not trigger on APU Pulse 2")
             check(read(SND_SE_ID) == 0, 14, "shot SE did not release cleanly")
-            -- Verify all 6 FM voices have been keyed by the authentic arcade stage BGM.
-            local keyed = 0
-            for ch = 0, 5 do
-                if fmVoicesKeyed[ch] then keyed = keyed + 1 end
-            end
-            check(keyed == 6, 15, string.format("expected 6 FM voices active, got %d", keyed))
             check(read(SND_TICK_COUNT) ~= startTicks, 16, "sound driver tick counter not advancing")
             nextPhase("test_damage_se")
         end
@@ -166,6 +160,12 @@ emu.addEventCallback(function()
         elseif sawDamagePreempt and read(SND_SE_ID) == 0 then
             sawDamageRestore = true
             check(read(SND_PLAYING) == 1, 17, "FM BGM did not continue after damage SE")
+            -- All 6 FM voices keyed by the arcade stage BGM (channels 2-3 enter ~150 frames in).
+            local keyed = 0
+            for ch = 0, 5 do
+                if fmVoicesKeyed[ch] then keyed = keyed + 1 end
+            end
+            check(keyed == 6, 15, string.format("expected 6 FM voices active, got %d", keyed))
             nextPhase("die_and_retry")
         elseif phaseFrame > 380 then
             check(sawDamagePreempt, 18, "damage SE did not trigger on APU")

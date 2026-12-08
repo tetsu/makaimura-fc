@@ -909,9 +909,6 @@ upload_pan_column:
     and #31
 .ifdef REVG_STAGE1
     cpy hud_nt_hi
-.else
-    cpy #$20
-.endif
     bne @col_wrap_lo
     ldy pan_ctrl
     beq @col_wrap_lo
@@ -924,6 +921,7 @@ upload_pan_column:
     cpx pan_col_length
     bcc @col_wrap_loop
     rts
+.endif                          ; The other builds write the whole column
 @col_wrap_lo:
     sta $2006
 @col_wrap_loop:

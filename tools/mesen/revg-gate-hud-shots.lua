@@ -27,10 +27,10 @@ local TITLE, PLAY, CLEAR = 7, 4, 5
 local OK_DEVIL, OK_BIGMAN, OK_SHOT = 1, 3, 9
 
 -- Expected frame IDs from src/revg-sprite-data.inc
-local RF_FCE7 = 0x3141 -- Petit Devil shot ($08)
-local RF_FCF2 = 0x314D -- Big Man horizontal Right ($03)
-local RF_FCFA = 0x3165 -- Big Man horizontal Left ($03)
-local RF_FD02 = 0x317D -- Big Man downward ($03)
+local RF_FCE7 = 0x31C9 -- Petit Devil shot ($08)
+local RF_FCF2 = 0x31D5 -- Big Man horizontal Right ($03)
+local RF_FCFA = 0x31ED -- Big Man horizontal Left ($03)
+local RF_FD02 = 0x3205 -- Big Man downward ($03)
 
 local frame = 0
 local phase = "boot"

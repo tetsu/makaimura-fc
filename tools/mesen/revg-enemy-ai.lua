@@ -44,7 +44,7 @@ local OB_DIR = 0x6ba3
 local OB_AUX = 0x6bdf
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
-local RF_FCF2, RF_FCFA, RF_FD02, RF_51B0 = 0x314D, 0x3165, 0x317D, 0x1305
+local RF_FCF2, RF_FCFA, RF_FD02, RF_51B0 = 0x31D5, 0x31ED, 0x3205, 0x1305
 
 local frame = 0
 local phase = "boot"

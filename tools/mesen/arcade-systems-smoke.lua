@@ -187,7 +187,11 @@ emu.addEventCallback(function()
             check(false, 20, "did not pick up dropped Torch weapon")
         end
     elseif phase == "verify_torch_and_flame" then
-        if phaseFrame == 4 then
+        if phaseFrame <= 3 then
+            -- Face left: at the arcade torch speed (4 px/F, d13aead) a throw to the right
+            -- leaves the screen edge before it lands.
+            input = { left = true }
+        elseif phaseFrame == 4 then
             check(hud(0x203e) == 0x13, 21, "HUD did not update to T for Torch")
             input = { b = true }
         elseif phaseFrame > 4 and phaseFrame <= 55 then
