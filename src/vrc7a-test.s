@@ -1942,13 +1942,23 @@ rk_floor: .res 1                ; arcade $57: the DIP's start value, the floor f
 rk_cur: .res 2                  ; arcade $9B/$9A: in-play rank, 8.8 (rk_cur+1 = integer)
 rk_row: .res 1                  ; (rk_cur+1 & $30) >> 4: the row of the arcade's rank tables
 rk_tick: .res 1                 ; counts play updates; +$006B to rk_cur each time it wraps
-plat_frac: .res 4               ; ap_max_plats; plat_path_h: X sub-pixel (1/256 px)
 revg_cycle_tick: .res 1         ; Frame count for the Stage 4 lava colour cycle
 revg_lava_colour: .res 1        ; 0, or the colour the NMI writes to $3F00 + revg_cycle_addr
 revg_cycle_addr: .res 1         ; $03 (Stage 1 lake) or $06 (Stage 4 lava)
 revg_tmp_cycle: .res 1
 s4_sp_i: .res 1
 s4_sp_n: .res 1
+s4_sp_ride: .res 1              ; Stage 4 platform (0..15) Arthur stands on, or $ff
+s4_plat_count = 16              ; Stage 4 ball platforms (arcade support $05)
+s4p_x_lo: .res s4_plat_count
+s4p_x_hi: .res s4_plat_count
+s4p_y: .res s4_plat_count       ; FC Y where Arthur stands
+s4p_frac: .res s4_plat_count    ; X sub-pixel (1/256 px)
+s4p_timer: .res s4_plat_count   ; frames left in the current move command
+s4p_phase: .res s4_plat_count   ; bit 7 = moving left, bits 0-6 = next command
+s4p_bounced: .res s4_plat_count ; 1 = this platform already turned the current jump around
+s4_jump: .res 1                 ; 1 = in the air from a jump (arcade player state 2), not from a fall
+s4p_slot: .res 4                ; platform held by each plat_* slot, or $ff (ap_max_plats)
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

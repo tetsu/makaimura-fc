@@ -1432,6 +1432,11 @@ rs_spin_frame4:
 ;   Stage 2 Water ($04):      rf_5885 (32x16 grey stone brick platform)
 ;   Stage 4 & 5 ($05):        rf_5896 (48x16 eyeball cluster platform)
 rs_draw_platforms:
+    lda campaign_stage
+    cmp #4
+    bne :+
+    jmp rs_draw_s4_platforms
+:
     lda #ap_max_plats
     sta rs_shot_n
     ldx #0
@@ -1448,8 +1453,6 @@ rs_draw_platforms:
     lda campaign_stage
     cmp #2
     beq @plat_s2
-    cmp #4
-    beq @plat_orb
     cmp #5
     beq @plat_orb
     lda #<rf_5871
@@ -1505,6 +1508,64 @@ rs_draw_platforms:
 :
     dec rs_shot_n
     bne @plat
+    rts
+
+; Stage 4: every ball platform on the screen, up to 6 at once in the arcade.
+rs_draw_s4_platforms:
+    lda #s4_plat_count
+    sta rs_shot_n
+    ldx #0
+    lda opt_sprite_mode
+    beq @s4
+    lda rs_frame
+    and #(s4_plat_count - 1)
+    tax
+@s4:
+    stx rs_shot_i
+    lda s4p_x_lo,x
+    pha
+    lda s4p_x_hi,x
+    tax
+    pla
+    jsr rs_set_x
+    lda rs_ox                   ; 48 px wide: on the screen from X = -24 to 280
+    clc
+    adc #24
+    tay
+    lda rs_ox+1
+    adc #0
+    beq @s4_draw
+    cmp #1
+    bne @s4_next
+    cpy #48
+    bcs @s4_next
+@s4_draw:
+    lda #<rf_5896
+    sta rs_fid
+    sta rs_last
+    lda #>rf_5896
+    sta rs_fid+1
+    sta rs_last+1
+    lda #0
+    sta rs_mirror
+    lda #$ff
+    sta rs_pal
+    ldx rs_shot_i
+    lda s4p_y,x
+    clc
+    adc #20                     ; The centre is 21 px under Arthur's ($9EB8); rs_set_fc_y adds 1
+    ldx #0
+    jsr rs_set_fc_y
+    jsr rs_draw_fg
+@s4_next:
+    ldx rs_shot_i
+    inx
+    cpx #s4_plat_count
+    bcc :+
+    ldx #0
+:
+    dec rs_shot_n
+    bne @s4
     rts
 
 ; --- Objects -------------------------------------------------------------------------

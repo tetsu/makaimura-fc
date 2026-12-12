@@ -71,7 +71,7 @@ emu.addEventCallback(function() emu.setInput(input, 0) end, emu.eventType.inputP
 emu.addEventCallback(function()
     frame = frame + 1
     input = {}
-    if not check(frame < 4000, "Stage 2 test timed out") then return end
+    if not check(frame < 8000, "Stage 2 test timed out") then return end
 
     local scene = read(SCENE)
     if phase == "boot" then

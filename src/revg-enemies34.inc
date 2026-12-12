@@ -145,6 +145,7 @@ init:
     sta oz_reg_page
     sta s34_drg_head_slot
     sta s2_plat_zone
+    jsr s4_reset_platforms
     ldx #4
 :
     sta s34_sch_pat,x
@@ -4214,32 +4215,284 @@ fire_arremer_shot:
 @ar_so:
     rts
 
-; Arcade support $05 ball platforms ($E453/$E3CA): each runs its own looping move list.
+; --- Stage 4 ball platforms (arcade support $05, 16 of them) ---
+; Every platform has its own state, as in the arcade ($E1FC-$E25C, $E3CA). One moves only while
+; its X is within -192..+448 of the left edge of the screen ($E232); outside that it stops where
+; it is, and it goes on from there when the camera comes back.
+; The plat_* slots hold only the ones within 48 px of Arthur, for the support check.
+s4_reset_platforms:
+    ldx #s4_plat_count - 1
+@rs_loop:
+    lda s4_plat_x0_lo,x
+    sta s4p_x_lo,x
+    lda s4_plat_x0_hi,x
+    sta s4p_x_hi,x
+    lda s4_plat_y0,x
+    sta s4p_y,x
+    lda #0
+    sta s4p_frac,x
+    sta s4p_timer,x
+    sta s4p_phase,x
+    sta s4p_bounced,x
+    dex
+    bpl @rs_loop
+    sta s4_jump
+    lda #$ff
+    ldx #ap_max_plats - 1
+:
+    sta s4p_slot,x
+    dex
+    bpl :-
+    rts
+
 ; Runs after Arthur's move, so it carries him here by the whole step (up to 2 px).
-s4_step_path_plats:
-    ldx #0
-@sp_loop:
-    lda plat_type,x
-    cmp #plat_path_h
-    bne @sp_next
-    stx s4_sp_i
-    jsr s4_step_path_plat
-    ldx s4_sp_i
-    cpx ap_riding_plat
-    bne @sp_clear
+s4_sync_platforms:
+    lda campaign_stage
+    cmp #4
+    beq :+
+    rts
+:
+    ; The platform Arthur stands on keeps its slot.
+    lda #$ff
+    sta s4_sp_ride
+    ldx ap_riding_plat
+    bmi @clear_slots
     lda ap_state
     cmp #ap_state_ground
-    bne @sp_clear
-    lda plat_dx,x
-    beq @sp_clear
-    bmi @sp_left
+    bne @clear_slots
+    lda s4p_slot,x
+    sta s4_sp_ride
+@clear_slots:
+    ldy #ap_max_plats - 1
+@clear_loop:
+    lda s4p_slot,y
+    cmp s4_sp_ride
+    beq :+
+    lda #0
+    sta plat_type,y
+    lda #$ff
+    sta s4p_slot,y
+:
+    dey
+    bpl @clear_loop
+
+    ; The arcade jump is player state 2. A fall off an edge stays in state 1, a knockback is
+    ; state 3, and the frog's jump is state 5; those three are pushed aside like a walk.
+    lda ap_state
+    cmp #ap_state_air
+    bne @no_jump
+    lda ap_frog_timer
+    ora ap_frog_timer+1
+    bne @no_jump
+    lda ap_jump_phase
+    cmp #2
+    bcs @jump_known             ; falling: keep how the air time began
+    lda #1
+    bne @jump_set
+@no_jump:
+    lda #0
+@jump_set:
+    sta s4_jump
+@jump_known:
+
+    ldx #s4_plat_count - 1
+@step_loop:
+    lda s4p_x_lo,x
+    sec
+    sbc camera_low
+    tay
+    lda s4p_x_hi,x
+    sbc camera_high
+    sta s4_sp_n
+    tya
+    clc
+    adc #192
+    tay
+    lda s4_sp_n
+    adc #0
+    cmp #2
+    bcc @in_range
+    bne @step_next
+    cpy #129
+    bcs @step_next
+@in_range:
+    stx s4_sp_i
+    lda s4_jump                 ; Out of a jump, every active platform can bounce again ($E481)
+    bne :+
+    sta s4p_bounced,x
+:
+    jsr s4_step_path_plat       ; A = signed X step
+    ldx s4_sp_i
+    cpx s4_sp_ride
+    bne @near
+    jsr s4_carry
+    ldx s4_sp_i
+    ldy ap_riding_plat
+    bpl @fill_slot              ; always
+@near:
+    lda s4p_x_lo,x
+    sec
+    sbc player_x
+    tay
+    lda s4p_x_hi,x
+    sbc player_x+1
+    beq @near_right
+    cmp #$ff
+    bne @step_next
+    cpy #<-48
+    bcc @step_next
+    bcs @near_yes
+@near_right:
+    cpy #49
+    bcs @step_next
+@near_yes:
+    jsr s4_touch_platform
+    ldx s4_sp_i
+    ldy #ap_max_plats - 1
+:
+    lda s4p_slot,y
+    bmi @fill_slot
+    dey
+    bpl :-
+    bmi @step_next
+@fill_slot:
+    txa
+    sta s4p_slot,y
+    lda s4p_x_lo,x
+    sta plat_x_lo,y
+    lda s4p_x_hi,x
+    sta plat_x_hi,y
+    lda s4p_y,x
+    sta plat_y,y
+    lda #0
+    sta plat_y_hi,y
+    sta plat_dx,y               ; Arthur is carried here, never by the generic carry
+    sta plat_dy,y
+    lda #plat_path_h
+    sta plat_type,y
+@step_next:
+    dex
+    bmi :+
+    jmp @step_loop
+:
+    rts
+
+; Arcade $E467-$E535: a ball platform is solid from below and from the sides.
+; X = platform index, Y = signed platform X - Arthur's X (-48..48).
+s4_touch_platform:
+    lda ap_state
+    cmp #ap_state_ground
+    beq :+
+    cmp #ap_state_air
+    beq :+
+    cmp #ap_state_knockback
+    bne @touch_done
+:
+    sty s4_sp_n
+    lda ap_player_y_hi
+    bne @touch_done
+    ; A = platform centre Y - Arthur's centre Y (Y up), at most 20 for any contact.
+    lda player_feet
+    sec
+    sbc s4p_y,x
+    bcc @touch_done             ; feet above the surface
+    sbc #21
+    tay
+    lda s4_jump
+    beq @push
+    ; In a jump, within 20 px sideways: the head stays 20 px under the platform ($E4D4).
+    lda s4_sp_n
+    clc
+    adc #20
+    cmp #41
+    bcs @bounce
+    cpy #21
+    bcs @touch_done
+    lda s4p_y,x
+    adc #41                     ; C is clear
+    sta player_feet
+@touch_done:
+    rts
+@bounce:
+    ; In a jump toward its side: turn the jump around, once per platform ($E4FB).
+    lda s4p_bounced,x
+    bne @touch_done
+    jsr s4_side_contact
+    bcs @touch_done
+    lda #1                      ; jumping right
+    bit s4_sp_n
+    bpl :+
+    lda #2                      ; the platform is on the left: jumping left
+:
+    cmp ap_air_dir
+    bne @touch_done
+    eor #3
+    sta ap_air_dir
+    inc s4p_bounced,x
+    rts
+@push:
+    ; Otherwise the side pushes him out by up to 4 px a frame ($E481).
+    jsr s4_side_contact
+    bcs @touch_done
+    lda s4_sp_n
+    bmi @push_right
+    eor #$ff
+    sec
+    adc #32                     ; 32 - distance
+    jsr @push_size
+    beq @touch_done
+:
+    jsr ap_move_left_1px
+    dec s4_sp_n
+    bne :-
+    rts
+@push_right:
+    clc
+    adc #32
+    jsr @push_size
+    beq @touch_done
+:
+    jsr ap_move_right_1px
+    dec s4_sp_n
+    bne :-
+    rts
+@push_size:
+    cmp #5
+    bcc :+
+    lda #4
+:
+    sta s4_sp_n
+    cmp #0
+    rts
+
+; Y = centre height difference, s4_sp_n = X difference. C = 0 within 16 px up or down and 32 px
+; sideways.
+s4_side_contact:
+    tya
+    clc
+    adc #16
+    cmp #33
+    bcs :+
+    lda s4_sp_n
+    clc
+    adc #32
+    cmp #65
+:
+    rts
+
+; A = signed X step: move Arthur with his platform.
+s4_carry:
+    tay
+    beq @carry_done
+    bmi @carry_left
     sta s4_sp_n
 :
     jsr ap_move_right_1px
     dec s4_sp_n
     bne :-
-    beq @sp_clear
-@sp_left:
+@carry_done:
+    rts
+@carry_left:
     eor #$ff
     clc
     adc #1
@@ -4248,23 +4501,15 @@ s4_step_path_plats:
     jsr ap_move_left_1px
     dec s4_sp_n
     bne :-
-@sp_clear:
-    ldx s4_sp_i
-    lda #0
-    sta plat_dx,x               ; Carried here: keep the generic carry from ever moving him by it
-@sp_next:
-    inx
-    cpx #ap_max_plats
-    bne @sp_loop
     rts
 
-; X = platform index.
+; X = platform index (0..15). Returns A = signed X step.
 s4_step_path_plat:
     ; Revision G $E3CA: a command is [direction, frames]; the frame that loads it does not move.
-    lda plat_timer,x
+    ldy s4_plat_var,x
+    lda s4p_timer,x
     bne @ph_move
-    ldy plat_span,x
-    lda plat_phase,x
+    lda s4p_phase,x
     and #$7f
     cmp s4_path_count,y
     bcc :+
@@ -4277,49 +4522,52 @@ s4_step_path_plat:
     pla
     clc
     adc #1
-    sta plat_phase,x
+    sta s4p_phase,x
     lda s4_path_cmds,y
-    and #$80                    ; Bit 7 of plat_phase = moving left
-    ora plat_phase,x
-    sta plat_phase,x
+    and #$80                    ; Bit 7 of the phase = moving left
+    ora s4p_phase,x
+    sta s4p_phase,x
     lda s4_path_cmds,y
     and #$7f
-    sta plat_timer,x
+    sta s4p_timer,x
+    lda #0
     rts
 @ph_move:
-    dec plat_timer,x
-    ldy plat_span,x
-    lda plat_phase,x
+    dec s4p_timer,x
+    lda s4p_phase,x
     bmi @ph_left
-    lda plat_frac,x
+    lda s4p_frac,x
     clc
     adc s4_path_speed_lo,y
-    sta plat_frac,x
+    sta s4p_frac,x
     lda #0
     adc s4_path_speed_hi,y
-    sta plat_dx,x
-    beq @ph_done
+    pha
     clc
-    adc plat_x_lo,x
-    sta plat_x_lo,x
-    bcc @ph_done
-    inc plat_x_hi,x
+    adc s4p_x_lo,x
+    sta s4p_x_lo,x
+    bcc :+
+    inc s4p_x_hi,x
+:
+    pla
     rts
 @ph_left:
-    lda plat_frac,x
+    lda s4p_frac,x
     sec
     sbc s4_path_speed_lo,y
-    sta plat_frac,x
+    sta s4p_frac,x
     lda #0
     sbc s4_path_speed_hi,y
-    sta plat_dx,x
-    beq @ph_done
+    beq @ph_still
+    pha
     clc
-    adc plat_x_lo,x             ; Adding a negative step: carry clear means a borrow
-    sta plat_x_lo,x
-    bcs @ph_done
-    dec plat_x_hi,x
-@ph_done:
+    adc s4p_x_lo,x              ; Adding a negative step: carry clear means a borrow
+    sta s4p_x_lo,x
+    bcs :+
+    dec s4p_x_hi,x
+:
+    pla
+@ph_still:
     rts
 
 ; Revision G support $05 (ball platform) move lists, bank4 $5A4E/$5A58/$5A66/$5A70.
@@ -4334,122 +4582,34 @@ s4_path_cmds:
 s4_path_speed_lo: .byte $60, $25, $75, $90
 s4_path_speed_hi: .byte $01, $01, $01, $00
 
-; --- Dynamic Stage 4 eyeball moving platforms (all 16 arcade support $05 entries) ---
-s4_sync_platforms:
-    lda campaign_stage
-    cmp #4
-    beq :+
-    rts
-:
-    jsr s4_step_path_plats
-    lda ap_riding_plat
-    bmi :+
-    rts                         ; Never swap while Arthur is riding a platform
-:
-    ; Switch zones at the midpoints of the 4 solid islands (X=352, 608, 864)
-    ; so platforms never swap mid-chasm.
-    lda player_x+1
-    cmp #1
-    bcc @s4_z0
-    bne @s4_chk_z2
-    lda player_x
-    cmp #<352
-    bcc @s4_z0
-    bcs @s4_z1
-@s4_chk_z2:
-    cmp #2
-    bne @s4_chk_z3
-    lda player_x
-    cmp #<608
-    bcc @s4_z1
-    bcs @s4_z2
-@s4_chk_z3:
-    cmp #3
-    bne @s4_z3
-    lda player_x
-    cmp #<864
-    bcc @s4_z2
-@s4_z3:
-    lda #3
-    bne @s4_z
-@s4_z2:
-    lda #2
-    bne @s4_z
-@s4_z1:
-    lda #1
-    bne @s4_z
-@s4_z0:
-    lda #0
-@s4_z:
-    cmp s2_plat_zone
-    beq @s4p_done
-    sta s2_plat_zone
-    ; Index = zone * 32 (4 slots x 8 bytes: type, x_lo, x_hi, y_lo, y_hi, span, timer, phase)
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    tay
-    ldx #0
-@s4_load:
-    lda s4_plat_zones,y
-    sta plat_type,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_x_lo,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_x_hi,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_y,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_y_hi,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_span,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_timer,x
-    iny
-    lda s4_plat_zones,y
-    sta plat_phase,x
-    iny
-    lda #0
-    sta plat_dx,x
-    sta plat_dy,x
-    sta plat_frac,x
-    inx
-    cpx #ap_max_plats
-    bne @s4_load
-@s4p_done:
-    rts
-
-s4_plat_zones:
-    ; Revision G section 3 support $05 list (arcade X - 3584; plat_y = 219 - (arcade Y - 512),
-    ; Arthur stands 21 px above the support centre, $9EB8). span = variant, timer/phase start at 0.
-    ; Zone 0
-    .byte plat_path_h, <120, >120, <147, >147, 3, 0, 0   ; var 3, arcade (3704, 584)
-    .byte plat_path_h, <136, >136, <35, >35, 0, 0, 0   ; var 0, arcade (3720, 696)
-    .byte plat_path_h, <168, >168, <99, >99, 2, 0, 0   ; var 2, arcade (3752, 632)
-    .byte plat_path_h, <200, >200, <67, >67, 1, 0, 0   ; var 1, arcade (3784, 664)
-    ; Zone 1
-    .byte plat_path_h, <360, >360, <83, >83, 0, 0, 0   ; var 0, arcade (3944, 648)
-    .byte plat_path_h, <456, >456, <163, >163, 3, 0, 0   ; var 3, arcade (4040, 568)
-    .byte plat_path_h, <504, >504, <83, >83, 1, 0, 0   ; var 1, arcade (4088, 648)
-    .byte plat_path_h, <520, >520, <131, >131, 2, 0, 0   ; var 2, arcade (4104, 600)
-    ; Zone 2
-    .byte plat_path_h, <664, >664, <99, >99, 2, 0, 0   ; var 2, arcade (4248, 632)
-    .byte plat_path_h, <680, >680, <131, >131, 3, 0, 0   ; var 3, arcade (4264, 600)
-    .byte plat_path_h, <696, >696, <51, >51, 1, 0, 0   ; var 1, arcade (4280, 680)
-    .byte plat_path_h, <776, >776, <19, >19, 0, 0, 0   ; var 0, arcade (4360, 712)
-    ; Zone 3
-    .byte plat_path_h, <984, >984, <83, >83, 1, 0, 0   ; var 1, arcade (4568, 648)
-    .byte plat_path_h, <1000, >1000, <179, >179, 3, 0, 0   ; var 3, arcade (4584, 552)
-    .byte plat_path_h, <1032, >1032, <131, >131, 2, 0, 0   ; var 2, arcade (4616, 600)
-    .byte plat_path_h, <1032, >1032, <51, >51, 0, 0, 0   ; var 0, arcade (4616, 680)
+; Revision G section 3 support $05 list as (variant, arcade X, arcade Y). FC X = X - 3584.
+; Arthur's centre is Y + 21 on a platform ($9EB8) and 591 on the first island, where the FC
+; feet are at 176. So the FC standing Y is 767 - (Y + 21) = 746 - Y.
+.macro s4_fc_x_lo v0, v1, v2, v3
+    .byte <(v0 - 3584), <(v1 - 3584), <(v2 - 3584), <(v3 - 3584)
+.endmacro
+.macro s4_fc_x_hi v0, v1, v2, v3
+    .byte >(v0 - 3584), >(v1 - 3584), >(v2 - 3584), >(v3 - 3584)
+.endmacro
+.macro s4_fc_y v0, v1, v2, v3
+    .byte 746 - v0, 746 - v1, 746 - v2, 746 - v3
+.endmacro
+s4_plat_var: .byte 3, 0, 2, 1,  0, 3, 1, 2,  2, 3, 1, 0,  1, 3, 2, 0
+s4_plat_x0_lo:
+    s4_fc_x_lo 3704, 3720, 3752, 3784
+    s4_fc_x_lo 3944, 4040, 4088, 4104
+    s4_fc_x_lo 4248, 4264, 4280, 4360
+    s4_fc_x_lo 4568, 4584, 4616, 4616
+s4_plat_x0_hi:
+    s4_fc_x_hi 3704, 3720, 3752, 3784
+    s4_fc_x_hi 3944, 4040, 4088, 4104
+    s4_fc_x_hi 4248, 4264, 4280, 4360
+    s4_fc_x_hi 4568, 4584, 4616, 4616
+s4_plat_y0:
+    s4_fc_y 584, 696, 632, 664
+    s4_fc_y 648, 568, 648, 600
+    s4_fc_y 632, 600, 680, 712
+    s4_fc_y 648, 552, 600, 680
 
 ; A = signed Y offset from pillar (6-shot cap + snd_se_efire)
 fire_pillar_shot:

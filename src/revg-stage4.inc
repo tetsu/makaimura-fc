@@ -34,8 +34,8 @@ revg4_desc:
     .byte 0
     .byte 0
     .word 0
-    .byte 4                             ; 4 floating platforms across the Stage 4 chasm
-    .word revg4_plats
+    .byte 0                             ; The 16 ball platforms are run by BANK51 s34::s4_sync_platforms
+    .word 0
     .byte $ff                           ; No legacy scheduler
     .word 0, 0
     .word 0, 0
@@ -45,22 +45,6 @@ revg4_desc:
     .word revg4_start_y
     .byte revg4_boss_hp, 0
     .byte revg4_boss_fire_period
-
-; Stage 4 initial eyeball moving platforms (Zone 0, Chasm 0: X=128..303).
-; Zones 1..3 (Chasms 1..3: X=400..1135) are synced dynamically by BANK51 s34::s4_sync_platforms.
-revg4_plats:
-    .byte plat_path_h                   ; support $05 var 3, arcade (3704, 584)
-    .word 120, 147
-    .byte 3
-    .byte plat_path_h                   ; support $05 var 0, arcade (3720, 696)
-    .word 136, 35
-    .byte 0
-    .byte plat_path_h                   ; support $05 var 2, arcade (3752, 632)
-    .word 168, 99
-    .byte 2
-    .byte plat_path_h                   ; support $05 var 1, arcade (3784, 664)
-    .word 200, 67
-    .byte 1
 
 revg4_bg_pal:
     .byte $0f, $10, $00, $17,  $0f, $07, $06, $17

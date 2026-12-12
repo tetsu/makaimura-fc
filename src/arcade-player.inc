@@ -57,7 +57,7 @@ plat_none = 0
 plat_tombstone = 1
 plat_moving_h = 2
 plat_moving_v = 3
-plat_path_h = 5                 ; Arcade support $05 ball platform: looping per-variant move list (span = variant)
+plat_path_h = 5                 ; Arcade support $05 ball platform: looping per-variant move list (Stage 4)
 
 item_none = 0
 item_armor = 1
@@ -179,7 +179,7 @@ ap_boss_timer: .res 1           ; $60A9
 ap_boss_flash: .res 1           ; $60AA
 ap_key_collected: .res 1        ; $60AB
 .assert ap_key_collected = $60ab, lderror, "WRAM layout shifted: Mesen tests read fixed addresses; append new WRAM at the end of vrc7a-test.s"
-.assert ap_max_plats = 4, error, "plat_frac in vrc7a-test.s is sized for 4 platforms"
+.assert ap_max_plats = 4, error, "s4p_slot in vrc7a-test.s is sized for 4 platforms"
 
 ; Task 4-2 extensions ($60AC+): 16-bit Y coordinates & score/extend state
 ap_player_y_hi: .res 1          ; $60AC
@@ -404,7 +404,6 @@ ap_init_stage:
     sta plat_timer,x
     sta plat_phase,x
     sta plat_y_hi,x
-    sta plat_frac,x
     dex
     bpl :-
 
@@ -1369,7 +1368,7 @@ ap_update_platforms:
 :
     cmp #4                      ; plat_falling (arcade support $03 var 1: drops 3 px/F when stood on)
     beq @do_falling
-    jmp @next_plat              ; plat_path_h (Stage 4) is stepped by BANK51 s34::s4_step_path_plats
+    jmp @next_plat              ; plat_path_h (Stage 4) is stepped by BANK51 s34::s4_sync_platforms
 @do_falling:
     lda plat_phase,x
     bne @fall_drop
