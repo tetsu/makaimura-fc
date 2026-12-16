@@ -1912,6 +1912,7 @@ opt_return_to: .res 1            ; 1 when Sound Test was opened from Option scre
 .ifdef REVG_STAGE1
 .include "revg-background.inc"
 .include "revg-objects.inc"
+.include "revg-fire.inc"
 .include "revg-astaroth.inc"
 .include "revg-enemies.inc"
 .include "revg-enemies2.inc"
@@ -1984,6 +1985,19 @@ s7b_col: .res 1
 s7b_bits: .res 2
 s7b_attr: .res 16
 s7b_nt: .res 80
+.ifdef REVG_STAGE1
+; Stage 4 background fire pillars (revg-fire.inc), by placement number
+s4f_lvl: .res 16                ; what the name table shows
+s4f_want: .res 16               ; level wanted (0-3)
+s4f_src: .res ob_max            ; object slot -> its placement number, or 0
+s4f_n: .res 1                   ; pillars in s4f_buf (s7b_flip = $80 once ready)
+s4f_room: .res 1
+s4f_turn: .res 1
+s4f_tmp: .res 1
+s4f_y: .res 1
+s4f_attr: .res 3
+s4f_buf: .res 44                ; 2 x (address, 16 cells, attribute address, 3 attributes)
+.endif
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

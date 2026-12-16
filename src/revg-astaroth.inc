@@ -30,7 +30,7 @@ s7b_quad: .byte $03, $0c, $30, $c0
 s7b_begin:
     lda campaign_stage
     cmp #7
-    bne @ret
+    bne @pillars
     lda s7b_flip                ; the last one has not been sent yet
     bne @no_budget
     ldx s7b_seen
@@ -75,13 +75,24 @@ s7b_begin:
     sta rs_budget
 @ret:
     rts
+@pillars:                       ; Stage 4: each fire pillar takes one tile's time
+    lda s7b_flip
+    bpl @ret
+    lda rs_budget
+    sec
+    sbc s4f_n
+    bcc @no_budget
+    sta rs_budget
+    rts
 
 ; In place of rs_draw_or_last for an object.
 s7b_draw_obj:
+    ldx rs_obj_i
     lda campaign_stage
+    cmp #4
+    beq @stage4
     cmp #7
     bne @normal
-    ldx rs_obj_i
     lda ob_kind,x
     cmp #s7b_kind
     bne @normal
@@ -98,6 +109,17 @@ s7b_draw_obj:
     bpl @find
 @normal:
     jmp rs_draw_or_last
+@stage4:
+    lda ob_kind,x
+    cmp #s4f_kind
+    bne @normal
+    ldy s4f_src,x
+    beq @normal
+    lda s4f_lvl,y
+    beq @normal
+    lda #0                      ; a fire pillar the background shows (revg-fire.inc)
+    sta rs_missing
+    rts
 @found:
     inc s7b_seen
     lda rs_fid                  ; kept for the caller, which tracks the object's frame

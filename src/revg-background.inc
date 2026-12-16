@@ -138,6 +138,7 @@ revg_bg_disp_hi:
 ; Draw the Stage 1 screen around the camera during forced blank (draw_pan): the HUD attribute
 ; rows and every column that is resident (camera column - 2 to + 18).
 revg_bg_draw_screen:
+    jsr s4f_reset
     lda pan_x+1
     asl a
     asl a
@@ -223,6 +224,7 @@ revg_clear_hud_attributes:
 ; Load the palettes and every tile resident at the camera column (forced blank, from
 ; ap_load_stage_visuals). Works for Stages 1..4 (revg_bg_active = 1..4).
 revg_bg_load_all:
+    jsr s4f_reset
     lda pan_x+1
     asl a
     asl a
@@ -432,6 +434,7 @@ revg_bg_stream:
     dec revg_count
     bne @tile
 @stream_done:
+    jsr s4f_update              ; Stage 4 fire pillars
     pla
     jmp select_bank2
 
@@ -595,6 +598,7 @@ revg_dequeue_tile:
     stx revg_q_head
     ldx revg_bg_active
     lda revg_tile_hi
+    bmi @extra
     clc
     adc revg_bg_pat_bank_tbl,x
     jsr select_bank2
@@ -618,6 +622,7 @@ revg_dequeue_tile:
     sta revg_ptr+1
     ldx revg_tile_lo
     lda revg_bg_slots,x
+@slot:
     sta revg_slot
     pha
     asl a
@@ -632,6 +637,29 @@ revg_dequeue_tile:
     lsr a
     tay                         ; High byte (pattern table 0)
     rts
+@extra:                         ; Stage 4 tiles $8000 on (tools/convert-fire-bg.py)
+    lda #revg4_bg_pattern_bank + 1
+    jsr select_bank2
+    lda revg_tile_lo
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta revg_ptr+1
+    lda revg_tile_lo
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #<s4f_patterns
+    sta revg_ptr
+    lda revg_ptr+1
+    adc #>s4f_patterns
+    sta revg_ptr+1
+    ldx revg_tile_lo
+    lda s4f_slots,x
+    jmp @slot
 
 ; Fill pan_col_tiles and attribute bytes for tile column pan_data_x (9 bits).
 ; Dispatches to revg2_prepare_column when revg_bg_active >= 4 (2-axis: Stages 2, 3, 5, 6).
@@ -746,6 +774,7 @@ revg_prepare_column:
     lda .ident(.sprintf("revg4_bg_attr_row%d", row)),y
     sta revg_col_attr + row
 .endrepeat
+    jsr s4f_overlay
     pla
     jmp select_bank2
 

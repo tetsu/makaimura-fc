@@ -209,9 +209,19 @@ revg_spr_palettes:
 ; Fast unrolled NMI sprite tile uploader (~278 cycles/tile, zero indexing overhead).
 revg_spr_upload_b7:
     lda s7b_flip
-    beq :+
+    beq @tiles
+    bmi @pillars
     jsr s7b_upload
-:
+    jmp @tiles
+@pillars:
+    lda prg_bank1
+    pha
+    lda #50
+    jsr select_bank1
+    jsr s4f_upload
+    pla
+    jsr select_bank1
+@tiles:
     lda rs_up_n
     bne :+
     rts
