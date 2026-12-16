@@ -1912,6 +1912,7 @@ opt_return_to: .res 1            ; 1 when Sound Test was opened from Option scre
 .ifdef REVG_STAGE1
 .include "revg-background.inc"
 .include "revg-objects.inc"
+.include "revg-astaroth.inc"
 .include "revg-enemies.inc"
 .include "revg-enemies2.inc"
 .include "revg-enemies34.inc"
@@ -1959,6 +1960,30 @@ s4p_phase: .res s4_plat_count   ; bit 7 = moving left, bits 0-6 = next command
 s4p_bounced: .res s4_plat_count ; 1 = this platform already turned the current jump around
 s4_jump: .res 1                 ; 1 = in the air from a jump (arcade player state 2), not from a fall
 s4p_slot: .res 4                ; platform held by each plat_* slot, or $ff (ap_max_plats)
+; Stage 7 background Astaroth (revg-astaroth.inc). cur and load have the same layout.
+s7b_set_vars = 12
+s7b_cur: .res 1                 ; set shown as background, or $ff
+s7b_cur_x: .res 1               ; his left edge on the screen
+s7b_cur_fid: .res 2
+s7b_cur_mirror: .res 1
+s7b_cur_head: .res 3            ; row masks (2), block count
+s7b_cur_drop: .res 4            ; sprite pieces the background replaces
+s7b_load: .res 1                ; set being uploaded, or $ff
+s7b_load_x: .res 1
+s7b_load_fid: .res 2
+s7b_load_mirror: .res 1
+s7b_load_head: .res 7
+s7b_load_i: .res 1              ; next 32-byte upload
+s7b_load_n: .res 1
+s7b_buf: .res 1                 ; tile offset of the shown buffer
+s7b_seen: .res 1                ; he was drawn since the last s7b_begin
+s7b_flip: .res 1                ; 1: the NMI sends s7b_nt and s7b_attr
+s7b_x: .res 1
+s7b_block: .res 1               ; first 16 px block and first tile column of the window
+s7b_col: .res 1
+s7b_bits: .res 2
+s7b_attr: .res 16
+s7b_nt: .res 80
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

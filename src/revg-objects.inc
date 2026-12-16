@@ -116,6 +116,7 @@ ob_src: .res ob_max             ; the placed enemy it came from, or $ff
 ; Called from revg_upload with the PPU in +1 mode.
 revg_spr_upload:
     lda rs_up_n
+    ora s7b_flip
     beq @ret
     lda prg_bank2
     pha
@@ -167,6 +168,7 @@ rs_init:
     bpl :-
     lda #0
     sta rs_up_n
+    sta s7b_flip
     sta rs_req_n
     sta rs_clock
     sta rs_obj_phase
@@ -176,6 +178,8 @@ rs_init:
     dex
     bpl :-
     lda #$ff
+    sta s7b_cur
+    sta s7b_load
     sta rp_kind
     sta rp_prev_armor
     lda #<rf_9596
@@ -204,6 +208,10 @@ revg_spr_palettes:
 
 ; Fast unrolled NMI sprite tile uploader (~278 cycles/tile, zero indexing overhead).
 revg_spr_upload_b7:
+    lda s7b_flip
+    beq :+
+    jsr s7b_upload
+:
     lda rs_up_n
     bne :+
     rts
@@ -771,6 +779,7 @@ revg_draw_sprites:
     ldx #4                      ; 4 sprite tiles on clean non-scroll frames (boss fights).
 @set_budget:
     stx rs_budget
+    jsr s7b_begin
     lda demo_active
     beq :+
     jsr rs_draw_opening
@@ -847,6 +856,13 @@ rs_drop_unsent:
     beq @done
 @tile:
     dex
+    lda rs_up_hi,x
+    cmp #>chr_sprite_address
+    bcs :+
+    lda #0                      ; background tiles of Astaroth: send the set again
+    sta s7b_load_i
+    beq @next
+:
     lda rs_up_hi,x              ; the slot: (address - chr_sprite_address) / 32
     and #$0f
     asl a
@@ -948,7 +964,7 @@ rs_flush:
     jmp @tile
 @done:
     stx rs_up_n
-    rts
+    jmp s7b_queue
 
 ; --- Arthur --------------------------------------------------------------------------
 ; The arcade frames face right; facing left mirrors them, as the arcade's left frames
@@ -1749,7 +1765,7 @@ rs_draw_objects:
     lda #1                      ; the hit flash: every other frame in the red palette
 :
     sta rs_pal
-    jsr rs_draw_or_last
+    jsr s7b_draw_obj
     ldx rs_obj_i
     lda rs_missing
     bne @after_last_upd

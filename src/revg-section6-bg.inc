@@ -64,13 +64,13 @@ revg7_bg_attr_row2:
 revg7_bg_attr_row3:
     .byte $00, $00, $00, $81, $04, $00, $00, $00
 revg7_bg_attr_row4:
-    .byte $00, $00, $00, $D8, $72, $00, $00, $00
+    .byte $00, $00, $00, $58, $52, $00, $00, $00
 revg7_bg_attr_row5:
     .byte $00, $00, $00, $00, $00, $00, $00, $00
 revg7_bg_attr_row6:
     .byte $00, $00, $00, $00, $00, $00, $00, $00
 revg7_bg_palette:
-    .byte $0F, $30, $00, $2D, $0F, $06, $2D, $00, $0F, $09, $00, $10, $0F, $06, $2D, $16
+    .byte $0F, $30, $00, $2D, $0F, $06, $2D, $00, $0F, $09, $00, $10, $0F, $22, $20, $37
 revg7_bg_palette_forest:
     .byte $0F, $0C, $2D, $00, $0F, $2D, $00, $10
 revg7_bg_right_start_lo:
@@ -150,8 +150,8 @@ revg7_bg_patterns:
     .byte $0A, $2A, $2A, $2A, $2A, $2A, $2A, $2A, $9A, $BA, $BA, $BA, $BA, $BA, $BA, $BA, $49, $49, $49, $49, $49, $C9, $80, $8F, $5A, $5A, $5A, $5A, $5A, $DA, $FF, $F0
     .byte $2A, $2A, $2A, $2A, $2A, $2B, $01, $E3, $BA, $BA, $BA, $BA, $BA, $BB, $FF, $1F, $00, $7C, $7C, $78, $70, $67, $67, $67, $FF, $FE, $FE, $FE, $F8, $F7, $F7, $F7
     .byte $00, $FF, $FF, $FF, $00, $FF, $FF, $FF, $FF, $E0, $E0, $E0, $00, $80, $80, $80, $67, $40, $1F, $1F, $1F, $1F, $1F, $00, $F7, $E0, $DE, $DE, $DE, $DE, $DE, $00
-    .byte $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $80, $00, $00, $00, $00, $00, $00, $00, $00, $FF, $FF, $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $00, $00, $FF, $00, $00
-    .byte $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $00, $00, $FF, $00, $00, $00, $00, $00, $00, $FF, $FF, $FF, $00, $FF, $FF, $FF, $FF, $0F, $0F, $0F, $0F, $01, $01, $01
+    .byte $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $80, $00, $00, $00, $00, $00, $00, $00, $00, $FF, $FF, $FF, $00, $FF, $FF, $FF, $FF, $00, $00, $00, $00, $00, $00, $00
+    .byte $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $FF, $FF, $FF, $00, $FF, $FF, $FF, $FF, $0F, $0F, $0F, $0F, $01, $01, $01
     .byte $00, $3E, $3E, $3E, $3E, $E6, $E6, $E6, $FF, $7F, $7F, $7F, $3F, $EF, $EF, $EF, $FF, $00, $FF, $FF, $FF, $FF, $FF, $00, $01, $01, $00, $00, $00, $00, $00, $00
     .byte $E6, $00, $FC, $FC, $FC, $FC, $FC, $00, $EF, $E3, $3D, $3D, $3D, $3D, $3D, $00, $40, $40, $C5, $C1, $E3, $D6, $FE, $75, $7E, $7E, $FB, $FF, $FF, $FE, $FE, $75
     .byte $80, $00, $00, $00, $80, $90, $BD, $7F, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $7F, $01, $00, $00, $01, $09, $6B, $FF, $BF, $FE, $FF, $FF, $FF, $FF, $FF, $FF, $FF
@@ -159,7 +159,7 @@ revg7_bg_patterns:
     .byte $7C, $FC, $FE, $FE, $FE, $FE, $FF, $FE, $7C, $02, $00, $01, $01, $01, $01, $01, $7F, $7F, $7F, $7F, $7F, $7F, $C1, $7F, $80, $80, $80, $80, $80, $80, $FE, $7F
     .byte $FE, $FF, $FE, $FE, $FE, $FD, $83, $FE, $01, $00, $01, $01, $01, $03, $7F, $FE, $38, $80, $02, $00, $00, $80, $80, $00, $38, $FF, $FD, $FF, $FF, $7F, $7F, $FF
     .byte $7C, $06, $C0, $00, $01, $02, $01, $01, $7C, $FE, $3E, $FE, $FF, $FF, $FF, $FF, $00, $00, $00, $00, $00, $04, $00, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $7F, $FF
-    .byte $01, $01, $01, $03, $01, $01, $22, $FC, $FF, $FF, $FF, $FF, $FF, $FF, $FE, $FC
+    .byte $01, $01, $01, $03, $01, $01, $22, $FC, $FF, $FF, $FF, $FF, $FF, $FF, $FE, $FC, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
@@ -227,7 +227,6 @@ revg7_bg_patterns:
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
     .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
-    .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
 revg7_bg_slots:
     .byte $25, $26, $27, $28, $29, $2A, $2B, $2C, $2D, $2E, $2F, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $3A, $3B, $3C, $3D, $3E, $3F, $40, $41, $42, $43, $44
     .byte $45, $46, $47, $48, $49, $4A, $4B, $4C, $4D, $4E, $4F, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5A, $5B, $5C, $5D, $5E, $5F, $60, $61, $62, $63, $64

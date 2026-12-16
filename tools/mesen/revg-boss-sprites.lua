@@ -28,6 +28,12 @@ local OB_CUR_H = 0x6aef
 local OB_MIRROR = 0x6b3f
 
 local TITLE, PLAY, CLEAR = 7, 4, 5
+-- Stage 7 background Astaroth (src/revg-astaroth.inc)
+local S7B_CUR = 0x70d8          -- shown set, $ff = none
+local S7B_HEAD = 0x70dd         -- row masks (2), block count, then the 4-byte piece mask
+local S7B_FLIP = 0x70f4
+local S7B_FIRST_TILE = 0x9e
+
 local OK_S1_UNICORN = 7
 local OK_S5_SATAN = 5
 local OK_S7_ASTAROTH = 10
@@ -89,6 +95,30 @@ local function findKind(kind)
 end
 
 -- Count visible OAM sprites near boss screen X (radius px) and return (count, firstX).
+-- Name table rows 16-23 and their attributes as one string, and Astaroth's tiles in them.
+local function throneWindow()
+    local t, n = {}, 0
+    for off = 0x200, 0x2ff do
+        local v = emu.read(off, emu.memType.nesNametableRam)
+        if v >= S7B_FIRST_TILE then n = n + 1 end
+        t[#t + 1] = v
+    end
+    for off = 0x3e0, 0x3ef do t[#t + 1] = emu.read(off, emu.memType.nesNametableRam) end
+    return table.concat(t, ","), n
+end
+local throneBefore, sawS7Bg = nil, 0
+
+-- Sprite pieces that Astaroth's background blocks replace.
+local function replacedPieces()
+    if read(S7B_CUR) == 0xff then return 0 end
+    local n = 0
+    for i = 0, 3 do
+        local v = read(S7B_HEAD + 3 + i)
+        while v > 0 do n = n + (v & 1); v = v >> 1 end
+    end
+    return n
+end
+
 local function countBossOam(bossIdx, radius)
     local bx = read(OB_XL + bossIdx) + 256 * read(OB_XH + bossIdx)
     local camX = readWord(CAMERA_X)
@@ -286,6 +316,7 @@ emu.addEventCallback(function()
         write(PLAYER_X, 40); write(PLAYER_X + 1, 0)
         local aidx = findKind(OK_S7_ASTAROTH)
         local cnt = aidx and countBossOam(aidx, 48) or 0
+        if read(S7B_CUR) == 0xff then throneBefore = throneWindow() end
         if cnt >= 32 then
             phaseFrame = frame
             phase = "s7_ast_check"
@@ -313,10 +344,28 @@ emu.addEventCallback(function()
         end
         local cnt, _, sx = countBossOam(aidx, 48)
         if cnt < astMinOam then astMinOam = cnt end
+        if read(S7B_CUR) ~= 0xff and read(S7B_FLIP) == 0 then
+            local _, tiles = throneWindow()
+            if not check(tiles == read(S7B_HEAD + 2) * 4, string.format(
+                "Stage 7 Astaroth has %d background tiles, expected %d", tiles, read(S7B_HEAD + 2) * 4)) then return end
+            sawS7Bg = sawS7Bg + 1
+        end
+        cnt = cnt + replacedPieces()
         astFrames = astFrames + 1
         if not check(cnt >= 32, string.format(
             "Stage 7 Astaroth sprite incomplete (oam=%d, sx=%d, obsFrame=%d)", cnt, sx, astFrames)) then return end
         if astFrames >= 60 then
+            if not check(sawS7Bg >= 40, string.format(
+                "Stage 7 Astaroth's background was shown for only %d frames", sawS7Bg)) then return end
+            write(OB_KIND + aidx, 0)
+            phaseFrame = frame
+            phase = "s7_throne"
+        end
+    elseif phase == "s7_throne" then
+        -- With Astaroth gone the throne must come back whole.
+        if frame >= phaseFrame + 10 then
+            if not check(throneBefore ~= nil and throneWindow() == throneBefore,
+                "Stage 7 throne was not restored after Astaroth") then return end
             if not check(vblankOverruns == 0, string.format(
                 "VBlank overrun detected: %d active-render $2007 writes (first at scanline %d)",
                 vblankOverruns, worstOverrunSl)) then return end
