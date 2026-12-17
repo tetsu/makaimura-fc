@@ -246,6 +246,8 @@ update:
     sta oz_camy
     sta oz_camy+1
 @coord_ok:
+    lda #0
+    sta ap_boss_side             ; u_astaroth sets it again while he is in play
     jsr tick_rng
     jsr spawn_fixed
     jsr tick_schedulers
@@ -3246,19 +3248,15 @@ u_astaroth:
     ldy #>rf_54C8
     jmp set_anim
 ; Astaroth ROM frames (rf_54C8..rf_5512) face LEFT natively, so invert ob_mirror vs face_player.
-; Arcade $92E8 (<$A4): force Arthur to always face Astaroth while Astaroth is alive!
+; ap_boss_side tells the player code where he is (arcade $A4/$A5, read by $92E8).
 @as_face:
     jsr face_player
     lda ob_mirror,x
     eor #$40
     sta ob_mirror,x
-    lda ap_state
-    cmp #ap_state_knockback     ; don't clobber knockback/death direction
-    beq @as_face_done
     lda ob_dir,x
-    eor #1                      ; Astaroth facing left(1) -> Arthur faces right(0), and vice versa
-    sta player_left
-@as_face_done:
+    eor #$81                    ; he faces left (1) -> Arthur faces right (0)
+    sta ap_boss_side
     rts
 @as_walk:
     jsr @as_face

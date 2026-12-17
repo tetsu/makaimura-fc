@@ -339,6 +339,9 @@ ap_init_stage:
     sta ap_pot_enemy_active
     sta ap_armor_item_active
     sta ap_boss_state
+.ifdef REVG_STAGE1
+    sta ap_boss_side
+.endif
     sta ap_boss_lock
     sta ap_boss_hp
     sta ap_boss_shield_hp
@@ -1930,7 +1933,28 @@ ap_face_dir:
     sec
     sbc #1
     sta player_left
+.ifndef REVG_STAGE1
     rts
+.else
+; Arcade $92E8 ($A4 is set while Astaroth is in play): standing, walking and in the air,
+; Arthur faces him whatever the controller says. Crouching he can turn away ($98AB).
+; The arcade calls it for a new direction, for the jump, in the air and after a throw; here
+; it also runs before a throw on the ground, so a shot never leaves behind the sprite.
+; Keeps X and Y.
+ap_face_boss:
+    lda ap_boss_side
+    beq @done
+    lda ap_crouch
+    beq @face
+    lda ap_state                ; a jump from a crouch keeps ap_crouch
+    beq @done                   ; ap_state_ground
+@face:
+    lda ap_boss_side
+    and #1
+    sta player_left
+@done:
+    rts
+.endif
 
 ; Arcade $92DA with the walk table $93B6: 288/256 px per update.
 ap_walk_speed_frac = $20
@@ -2047,8 +2071,10 @@ ap_step_air:
     sta ap_air_jumped
 .ifdef REVG_STAGE1
     sta ap_shoot_lock
-.endif
+    jmp ap_face_boss            ; $955D
+.else
     rts
+.endif
 @air_moving:
     ; JUMP option: A in flight jumps again, once (DOUBLE) or any number of times (INFINITE).
     lda opt_air_jump
@@ -2198,6 +2224,7 @@ ap_feet_above_screen:
     sec
     rts
 
+.ifndef REVG_STAGE1
 ; The head hits a solid cell while rising: start falling from below it.
 ; The arcade rise has no ceiling test; section 0 has no ceilings.
 ap_air_ceiling:
@@ -2231,6 +2258,7 @@ ap_air_ceiling:
 @no_ceiling:
     clc
     rts
+.endif
 
 ap_air_fall:
     ; Height -= vy ($94BD): feet go down by the integer part and the fraction's borrow.
@@ -3446,6 +3474,7 @@ ap_forget_shot_press:
 ; the cancel rapid fire: tap a direction between throws. The jump accept clears $0505
 ; ($907B) and the press with it. Only an on-time press restarts the pose if full.
 ap_shot_pose:
+    jsr ap_face_boss
     lda ap_shoot_lock
     cmp #ap_shot_ready + 1
     bcc @ready

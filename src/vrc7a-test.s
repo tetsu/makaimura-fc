@@ -1999,6 +1999,7 @@ s4f_attr: .res 3
 s4f_buf: .res 44                ; 2 x (address, 16 cells, attribute address, 3 attributes)
 .endif
 ap_air_jumped: .res 1           ; not 0: Arthur has jumped in mid-air since he left the ground
+ap_boss_side: .res 1             ; $80 / $81: Astaroth is to Arthur's right / left; 0: not in play
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq
