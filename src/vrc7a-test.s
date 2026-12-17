@@ -1923,7 +1923,7 @@ opt_return_to: .res 1            ; 1 when Sound Test was opened from Option scre
 
 .segment "WRAM"
 ; Appended after all existing WRAM symbols so test addresses never shift.
-opt_air_jump: .res 1            ; 0 = OFF, 1 = ON (debug: press A in mid-air to jump again)
+opt_air_jump: .res 1            ; JUMP option: 0 = NORMAL, 1 = DOUBLE, 2 = INFINITE (A in mid-air jumps again)
 hud_nt_hi: .res 1               ; $20 or $28: active HUD nametable high byte (2-axis dual-NT swap)
 hud_redraw_pending: .res 1      ; 1..6 when hud_nt_hi switched and HUD rows 0..3 need VBlank redraw
 opt_sprite_mode: .res 1         ; 0 = OFF, 1 = SMART (Y-band 8-sprite), 2 = CAP 3 (3/cat round-robin)
@@ -1998,6 +1998,7 @@ s4f_y: .res 1
 s4f_attr: .res 3
 s4f_buf: .res 44                ; 2 x (address, 16 cells, attribute address, 3 attributes)
 .endif
+ap_air_jumped: .res 1           ; not 0: Arthur has jumped in mid-air since he left the ground
 
 .segment "VECTORS"
 .word terrain_nmi, reset, hud_irq

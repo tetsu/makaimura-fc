@@ -1535,17 +1535,23 @@ opt_commit_vram:
     adc #campaign_zero
     sta $2007
 
-    ; Row 6: AIR JUMP (OFF / ON )
+    ; Row 6: JUMP (NORMAL / DOUBLE / INFINITE)
     lda opt_row_hi+6
     sta $2006
     lda opt_row_val_lo+6
     sta $2006
-    ldx #0
     lda opt_air_jump
-    beq :+
-    ldx #3
+    asl a
+    asl a
+    asl a
+    tax
+    ldy #8
 :
-    jsr opt_write_3
+    lda opt_jump_names,x
+    sta $2007
+    inx
+    dey
+    bne :-
 
     ; Row 7: SPRITE MODE (OFF   / SMART / CAP 3)
     lda opt_row_hi+7
@@ -1611,6 +1617,26 @@ opt_adj_difficulty:
     and #3
     eor #1
     sta opt_difficulty
+    lda #1
+    rts
+
+; Y bit 1 = left/dec, else inc; 0..2 wrapping.
+opt_adj_air_jump:
+    ldx opt_air_jump
+    tya
+    and #$02
+    bne @dec
+    inx
+    cpx #3
+    bcc @set
+    ldx #0
+    beq @set
+@dec:
+    dex
+    bpl @set
+    ldx #2
+@set:
+    stx opt_air_jump
     lda #1
     rts
 
@@ -1697,6 +1723,10 @@ opt_tick:
     bne :+
     jmp opt_adj_difficulty
 :
+    cpx #6
+    bne :+
+    jmp opt_adj_air_jump
+:
     cpx #0
     beq @adj_inv
     cpx #1
@@ -1709,19 +1739,11 @@ opt_tick:
     beq @adj_timer
     cpx #5
     beq @adj_lives
-    cpx #6
-    beq @adj_air_jump
     cpx #7
     bne :+
     jmp @adj_sprite_mode
 :
     lda #0
-    rts
-@adj_air_jump:
-    lda opt_air_jump
-    eor #1
-    sta opt_air_jump
-    lda #1
     rts
 @adj_inv:
     lda opt_invincible
@@ -1853,6 +1875,31 @@ opt_diff_names:                 ; by opt_difficulty (DIP xor 1)
     fe_glyph 'D'
     fe_glyph ' '
     fe_glyph ' '
+opt_jump_names:                 ; by opt_air_jump
+    fe_glyph 'N'
+    fe_glyph 'O'
+    fe_glyph 'R'
+    fe_glyph 'M'
+    fe_glyph 'A'
+    fe_glyph 'L'
+    fe_glyph ' '
+    fe_glyph ' '
+    fe_glyph 'D'
+    fe_glyph 'O'
+    fe_glyph 'U'
+    fe_glyph 'B'
+    fe_glyph 'L'
+    fe_glyph 'E'
+    fe_glyph ' '
+    fe_glyph ' '
+    fe_glyph 'I'
+    fe_glyph 'N'
+    fe_glyph 'F'
+    fe_glyph 'I'
+    fe_glyph 'N'
+    fe_glyph 'I'
+    fe_glyph 'T'
+    fe_glyph 'E'
 opt_lives_values:
     .byte 3, 5, 9
 opt_spmode_off:
@@ -1930,7 +1977,7 @@ opt_static_lines:
     fe_line $2126, "WEAPON"
     fe_line $2166, "TIME LIMIT"
     fe_line $21a6, "LIVES"
-    fe_line $21e6, "AIR JUMP"
+    fe_line $21e6, "JUMP"
     fe_line $2226, "SPRITE MODE"
     fe_line $2266, "UP DOWN SHOT"
     fe_line $22a6, "DIFFICULTY"

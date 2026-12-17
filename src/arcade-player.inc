@@ -1998,6 +1998,7 @@ ap_begin_fall:
     sta ap_jump_phase
     lda #0
     sta ap_air_dir
+    sta ap_air_jumped           ; a fall off an edge still has its DOUBLE jump
 .ifndef REVG_STAGE1
     sta ap_crouch               ; the arcade keeps $051F while falling off ($9055)
 .endif
@@ -2042,13 +2043,14 @@ ap_step_air:
     bne @air_moving
     ; The update after the press only starts the jump ($9415), which ends the shot pose.
     inc ap_jump_phase
-.ifdef REVG_STAGE1
     lda #0
+    sta ap_air_jumped
+.ifdef REVG_STAGE1
     sta ap_shoot_lock
 .endif
     rts
 @air_moving:
-    ; Debug option: allow mid-air re-jump when A is pressed in flight.
+    ; JUMP option: A in flight jumps again, once (DOUBLE) or any number of times (INFINITE).
     lda opt_air_jump
     beq @no_air_jump
 .ifdef REVG_STAGE1
@@ -2062,6 +2064,13 @@ ap_step_air:
     lda #ap_air_jump_min_feet
     jsr ap_feet_above_screen
     bcs @no_air_jump
+    lda opt_air_jump
+    lsr a                       ; C = 1 for DOUBLE
+    bcc :+
+    lda ap_air_jumped
+    bne @no_air_jump
+:
+    inc ap_air_jumped
     jsr ap_held_dir
     sta ap_air_dir
     beq :+
