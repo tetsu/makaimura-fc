@@ -1122,15 +1122,19 @@ tick_schedulers:
     bpl :+
     jmp @next
 :
+    ; The wait stands still while the kind is at its limit ($EACC), so one that leaves is not
+    ; replaced at once.
+    ldy revg2_sched_kind,x
+    lda oz_kind_cnt,y
+    cmp sch_limit,x
+    bcc :+
+    jmp @next
+:
     lda s2_sch_wait,x
     beq @try
     dec s2_sch_wait,x
     jmp @next
 @try:
-    ldy revg2_sched_kind,x
-    lda oz_kind_cnt,y
-    cmp sch_limit,x
-    bcs @next
     ; Spawn record s2_sch_rec[x]
     stx oz_obj
     ldy s2_sch_rec,x
@@ -1585,7 +1589,7 @@ u_devil:
     lda win_xh,y
     sbc camera_high
     bne @snext
-    ; Check window Y within [cam_y_arc + 16, cam_y_arc + 228]
+    ; Check window Y within [cam_y_arc + 32, cam_y_arc + 224] ($AD9C)
     lda win_yl,y
     sec
     sbc oz_t2
@@ -1594,9 +1598,9 @@ u_devil:
     sbc oz_t3
     bne @snext
     lda oz_t0
-    cmp #16
+    cmp #32
     bcc @snext
-    cmp #228
+    cmp #225
     bcs @snext
     ; Found visible window!
     sty s2_win_last
@@ -1831,6 +1835,10 @@ u_devil:
 u_flyer:
     lda ob_state,x
     bne @fl_not0
+    jsr on_screen_xy            ; a window off the screen stays shut ($B2AC, $B0D8)
+    bcs :+
+    jmp free
+:
     lda #<rf_B19E
     ldy #>rf_B19E
     jsr set_anim
@@ -2036,8 +2044,8 @@ u_flyer:
     jmp @fl_enter_walk
 
 @fl_chk_off:
-    jsr offscreen
-    bcc :+
+    jsr on_screen_xy            ; gone as soon as it leaves the display range ($B0D8)
+    bcs :+
     jmp free
 :
     rts
@@ -2196,7 +2204,7 @@ u_bigman:
     rts
 @bm_walk_step:
     ; Every 16F check floor edge ($CFC8): remember edge dir in ob_by_l, reverse if heading into edge
-    lda frames
+    lda rs_frame
     and #15
     bne @bm_do_walk
     jsr on_ground
@@ -2766,7 +2774,7 @@ u_zombie:
     lda oz_dx+1
     bmi @z_go_past
 @z_tick_walk:
-    lda frames
+    lda rs_frame
     and #1
     bne @z_ret
     dec ob_t0,x

@@ -1263,17 +1263,13 @@ step_schedulers:
     stx oz_i
     lda s34_sch_pat,x
     bmi @s3_nx
-    dec s34_sch_wait,x
-    bne @s3_nx
-    ; Check simultaneous limit
+    ; The wait stands still while the kind is at its limit ($EACC)
     ldy revg3_sched_kind,x
     lda oz_kind_cnt,y
     cmp sch_limit_s3,x
-    bcc @s3_do
-    lda #20
-    sta s34_sch_wait,x
-    jmp @s3_nx
-@s3_do:
+    bcs @s3_nx
+    dec s34_sch_wait,x
+    bne @s3_nx
     ldy s34_sch_rec,x
     lda revg3_rec_wait,y
     bne :+
@@ -1321,16 +1317,13 @@ step_schedulers:
     stx oz_i
     lda s34_sch_pat,x
     bmi @s4_nx
-    dec s34_sch_wait,x
-    bne @s4_nx
+    ; The wait stands still while the kind is at its limit ($EACC)
     ldy revg4_sched_kind,x
     lda oz_kind_cnt,y
     cmp sch_limit_s4,x
-    bcc @s4_do
-    lda #20
-    sta s34_sch_wait,x
-    jmp @s4_nx
-@s4_do:
+    bcs @s4_nx
+    dec s34_sch_wait,x
+    bne @s4_nx
     ldy s34_sch_rec,x
     lda revg4_rec_wait,y
     sta s34_sch_wait,x
@@ -1612,11 +1605,6 @@ u_pig:
 :
     sta ob_aux,x
     jsr @pg_set_fly_v
-    jsr rng
-    and #31
-    clc
-    adc #40
-    sta ob_t0,x                 ; spear cooldown
     lda ob_dir,x
     beq :+
     lda #<rf_4974
@@ -1630,27 +1618,21 @@ u_pig:
     rts
 @pg_fly:
     jsr move_x
-    dec ob_t0,x
-    bne @pg_chk_lp
-    ; Enter $0102 stop-and-fire (26F stop + spear + 20F hold)
-    lda #4
-    sta ob_state,x
-    lda #46
-    sta ob_t0,x
-    jmp offscreen_cull
-@pg_chk_lp:
-    lda ob_by_h,x
-    beq @pg_cull
-    lda frames
+    ; Every 16F: somersault ($A07D), else the fire check ($A1F9)
+    txa
+    clc
+    adc rs_frame                ; the pigs do not all decide on the same frame
     and #15
     bne @pg_cull
     jsr calc_dx_player
+    lda ob_by_h,x
+    beq @pg_chk_fire
     lda #112
     jsr abs_dx_le
-    bcc @pg_cull
+    bcc @pg_chk_fire
     jsr rng
     and #3
-    bne @pg_cull
+    bne @pg_chk_fire
     dec ob_by_h,x
     lda #3
     sta ob_state,x
@@ -1660,6 +1642,22 @@ u_pig:
     sta ob_t1,x
 @pg_cull:
     jmp offscreen_cull
+@pg_chk_fire:
+    ; $A1F9: more than 16 px to the side, above the player, and pig_may_fire
+    lda #16
+    jsr abs_dx_le
+    bcs @pg_cull
+    jsr calc_dy_player
+    lda oz_dy+1
+    bmi @pg_cull
+    jsr pig_may_fire
+    bcs @pg_cull
+    ; Enter $0102 stop-and-fire (26F stop + spear + 20F hold)
+    lda #4
+    sta ob_state,x
+    lda #46
+    sta ob_t0,x
+    bne @pg_cull
 @pg_loop:
     jsr move_x
     jsr move_y
@@ -1691,6 +1689,8 @@ u_pig:
     cmp #20
     bne :+
     jsr face_player
+    jsr pig_may_fire            ; the view or the shots may have changed since
+    bcs @pg_cull
     jsr fire_spear_shot
     ldx oz_i
     rts
@@ -1718,6 +1718,34 @@ u_pig:
 :
     lda #4
     rts
+
+; C clear = a Woody Pig may fire: it is on the screen, and there are fewer enemy shots than
+; $A22A allows by difficulty row. The arcade has no screen check; Stage 1's pigs do here too.
+; Keeps X.
+pig_may_fire:
+    lda ob_xl,x
+    sec
+    sbc camera_low
+    lda ob_xh,x
+    sbc camera_high
+    bne @no
+    lda ob_yl,x
+    sec
+    sbc oz_camy
+    tay
+    lda ob_yh,x
+    sbc oz_camy+1
+    bne @no
+    cpy #240
+    bcs @no
+    ldy rk_row
+    lda oz_kind_cnt+ok_shot
+    cmp @cap,y
+    rts
+@no:
+    sec
+    rts
+@cap: .byte 1, 2, 4, 5
 
 ; 2. Cave Bat ($01 var 2, Arcade $A450-$A720):
 ;    Hangs on ceiling until on-screen & within 128 px; swoops 43F toward player's height
@@ -2031,7 +2059,7 @@ u_devil:
     sta ob_yf,x
 :
     ; Curve 16-dir heading 1 step toward player every 8F
-    lda frames
+    lda rs_frame
     and #7
     bne @dv_ns
     jsr dir_to_player16
@@ -2199,7 +2227,7 @@ u_flyer:
     sta ob_t0,x
     rts
 @fl_cull_j:
-    jmp offscreen_cull
+    jmp @fl_cull2
 @fl_not2:
     cmp #3
     bne @fl_not3
@@ -2313,7 +2341,11 @@ u_flyer:
     jsr snap_ground
     jmp @fl_enter_walk
 @fl_cull2:
-    jmp offscreen_cull
+    jsr in_view                 ; gone as soon as it leaves the display range ($B0D8)
+    bcc :+
+    jmp free_slot
+:
+    rts
 @fl_desc_vx:
     ldy ob_step,x
     lda @fl_dxf,y
@@ -2506,7 +2538,7 @@ u_zombie:
     lda oz_dx+1
     bpl @z_set_past             ; moving right & ob_x >= player_x -> passed!
 @z_tk:
-    lda frames
+    lda rs_frame
     and #1
     bne @z_cull
     dec ob_t0,x
@@ -2605,7 +2637,7 @@ u_pillar:
     jsr abs_dy_le
     bcc @pl_ret
     ; Arcade $0101.0-.3: tick timers once every 4 frames (so 100 = 400F without 8-bit overflow)
-    lda frames
+    lda rs_frame
     and #3
     bne @pl_ret
     lda #0
@@ -2762,8 +2794,8 @@ u_pillar:
 
 ; 8. Fire Pillar ($0E, Stage 4, Arcade $E4C8):
 ;    Global 32F clock + 9-entry interval table (4,6,2,6,4,6,8,2,6 x 32F);
-;    127F eruption with 3 Form-10 lethal rf_5631 pulses (78-84, 92-101, 106-108F,
-;    aborted early when interval == 2).
+;    127F eruption with 3 Form-10 lethal rf_5631 pulses (78-84, 92-101, 106-108F);
+;    the next one cuts it short when the interval is 2.
 u_fire:
     lda ob_state,x
     bne @fr_act
@@ -2791,27 +2823,25 @@ u_fire:
     jmp set_anim
 @fr_act:
     jsr in_view
-    bcs @fr_ret
+    bcc :+
+    rts
+:
     lda oz_rng
     and #$40
     sta ob_mirror,x
-    lda ob_state,x
-    cmp #1
-    bne @fr_erupt
-    ; Wait on global 32F clock
-    lda frames
+    ; The interval counts on the global 32F clock, also during an eruption ($DDA2), so a
+    ; short one (2 = 64F) starts the next eruption before the tall flames.
+    lda rs_frame
     and #31
-    bne @fr_ret
+    bne @fr_same
     dec ob_t1,x
-    bne @fr_ret
+    bne @fr_same
     ; Start 127F eruption
     lda #2
     sta ob_state,x
     lda #0
     sta ob_t0,x
     ldy ob_aux,x
-    lda @fr_int,y
-    sta ob_step,x               ; remember interval (2 = short abort!)
     iny
     cpy #9
     bcc :+
@@ -2821,20 +2851,15 @@ u_fire:
     sta ob_aux,x
     lda @fr_int,y
     sta ob_t1,x
-@fr_ret:
-    rts
-@fr_erupt:
+    bne @fr_lo                  ; always
+@fr_same:
+    lda ob_state,x
+    cmp #1
+    beq @fr_ret
     inc ob_t0,x
     lda ob_t0,x
     cmp #127
     bcs @fr_end
-    ; Interval 2 aborts early at frame 76 (no tall lethal pulses)
-    ldy ob_step,x
-    cpy #2
-    bne @fr_full
-    cmp #76
-    bcs @fr_end
-@fr_full:
     cmp #32
     bcc @fr_lo
     cmp #78
@@ -2876,6 +2901,8 @@ u_fire:
     lda #<rf_55EC
     ldy #>rf_55EC
     jmp set_anim
+@fr_ret:
+    rts
 @fr_set_y:
     clc
     adc ob_by_l,x
@@ -3130,7 +3157,7 @@ u_dragon:
     jsr @set_head_anim
 @no_mouth:
     ; Every 32F: 1/4 random chance to breathe flame if player Y within +-72
-    lda frames
+    lda rs_frame
     and #31
     bne @no_fire
     jsr rng

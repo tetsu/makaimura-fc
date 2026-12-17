@@ -1373,15 +1373,16 @@ tick_schedulers:
     stx oz_i
     lda s34_sch_pat,x
     beq @s5_sn
+    ; The wait stands still while the kind is at its limit ($EACC)
+    ldy revg5_sched_kind,x
+    lda oz_kind_cnt,y
+    cmp sch_limit_s5,x
+    bcs @s5_sn
     lda s34_sch_wait,x
     beq @s5_sp
     dec s34_sch_wait,x
     jmp @s5_sn
 @s5_sp:
-    ldy revg5_sched_kind,x
-    lda oz_kind_cnt,y
-    cmp sch_limit_s5,x
-    bcs @s5_sn
     jsr spawn_rec_s5
 @s5_sn:
     ldx oz_i
@@ -1415,15 +1416,16 @@ tick_schedulers:
     stx oz_i
     lda s34_sch_pat,x
     beq @s6_sn
+    ; The wait stands still while the kind is at its limit ($EACC)
+    ldy revg6_sched_kind,x
+    lda oz_kind_cnt,y
+    cmp sch_limit_s6,x
+    bcs @s6_sn
     lda s34_sch_wait,x
     beq @s6_sp
     dec s34_sch_wait,x
     jmp @s6_sn
 @s6_sp:
-    ldy revg6_sched_kind,x
-    lda oz_kind_cnt,y
-    cmp sch_limit_s6,x
-    bcs @s6_sn
     jsr spawn_rec_s6
 @s6_sn:
     ldx oz_i
@@ -1762,11 +1764,6 @@ u_pig:
     ldy #1
 @pg_svx:
     jsr set_vx_dir
-    lda oz_rng
-    and #31
-    clc
-    adc #40
-    sta ob_t0,x
     lda ob_dir,x
     beq :+
     lda #<rf_4974
@@ -1780,26 +1777,21 @@ u_pig:
     rts
 @pg_fly:
     jsr add_vel
-    dec ob_t0,x
-    bne @pg_cl
-    lda #4
-    sta ob_state,x
-    lda #46
-    sta ob_t0,x
-    jmp @pg_off
-@pg_cl:
-    lda ob_by_h,x
-    beq @pg_off
-    lda frames
+    ; Every 16F: somersault ($A07D), else the fire check ($A1F9)
+    txa
+    clc
+    adc rs_frame                ; the pigs do not all decide on the same frame
     and #15
     bne @pg_off
     jsr rel_player
+    lda ob_by_h,x
+    beq @pg_chk_fire
     lda #112
     jsr abs_dx_le
-    bcc @pg_off
+    bcc @pg_chk_fire
     lda oz_rng
     and #3
-    bne @pg_off
+    bne @pg_chk_fire
     dec ob_by_h,x
     lda #3
     sta ob_state,x
@@ -1822,6 +1814,20 @@ u_pig:
     jmp free_obj
 :
     rts
+@pg_chk_fire:
+    ; $A1F9: more than 16 px to the side, above the player, and pig_may_fire
+    lda #16
+    jsr abs_dx_le
+    bcs @pg_off
+    lda oz_dy+1
+    bmi @pg_off
+    jsr pig_may_fire
+    bcs @pg_off
+    lda #4
+    sta ob_state,x
+    lda #46
+    sta ob_t0,x
+    bne @pg_off
 @pg_loop:
     jsr add_vel
     dec ob_t1,x
@@ -1861,13 +1867,46 @@ u_pig:
     cmp #20
     bne :+
     jsr face_player
+    jsr pig_may_fire            ; the view or the shots may have changed since
+    bcs @pg_held
     jsr fire_spear_shot
     ldx oz_i
+@pg_held:
     rts
 :
     cmp #0
-    bne @pg_off
+    beq :+
+    jmp @pg_off
+:
     jmp @pg_enter_fly
+
+; C clear = a Woody Pig may fire: it is on the screen, and there are fewer enemy shots than
+; $A22A allows by difficulty row. The arcade has no screen check; Stage 1's pigs do here too.
+; Keeps X.
+pig_may_fire:
+    lda ob_xl,x
+    sec
+    sbc camera_low
+    lda ob_xh,x
+    sbc camera_high
+    bne @no
+    lda ob_yl,x
+    sec
+    sbc oz_camy
+    tay
+    lda ob_yh,x
+    sbc oz_camy+1
+    bne @no
+    cpy #240
+    bcs @no
+    ldy rk_row
+    lda oz_kind_cnt+ok_shot
+    cmp @cap,y
+    rts
+@no:
+    sec
+    rts
+@cap: .byte 1, 2, 4, 5
 
 ; --- Cave Bat ($01 var 2, Arcade $A450-$A720) -----------------------------------------
 ; Hangs until onscreen & |dx|<=127 -> 43F swoop at +-1.25 px/F -> 42F +-16px sine wave!
@@ -2085,7 +2124,7 @@ u_devil:
     sta ob_yf,x
 :
     ; Curve 16-dir heading 1 step toward Arthur every 8F
-    lda frames
+    lda rs_frame
     and #7
     bne @dv_ns
     jsr dir_to_player
@@ -2570,7 +2609,7 @@ u_dragon:
     jsr @dh_set_an
 @dh_nm:
     ; Every 32F: 1/4 chance to breathe 3.125 px/F flame in facing direction!
-    lda frames
+    lda rs_frame
     and #31
     bne @dh_nf
     lda oz_rng
@@ -2911,7 +2950,7 @@ u_satan:
     beq @st_pick_w
     cmp #$fe
     beq @st_pick_w
-    lda frames
+    lda rs_frame
     and #$7f                    ; arcade $BE6E: wander direction changes every 128F
     bne @st_chky
 @st_pick_w:
@@ -3224,7 +3263,7 @@ u_astaroth:
 @as_walk:
     jsr @as_face
     ; Stomp SE every 32F while walking
-    lda frames
+    lda rs_frame
     and #31
     bne :+
     lda #snd_se_stomp
@@ -4350,7 +4389,7 @@ u_bigman:
     sta ob_step,x
     rts
 @bm_ws:
-    lda frames
+    lda rs_frame
     and #15
     bne @bm_dw
     jsr on_ground

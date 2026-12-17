@@ -180,9 +180,10 @@ emu.addEventCallback(function()
             end
         end
         if cx >= 18 then
-            -- Advance camera & player to page 4 (X=1152, building windows for Purple Flyer $04)
-            write(CAMERA_X, 0); write(CAMERA_X + 1, 4)
-            write(PLAYER_X, 1152 & 255); write(PLAYER_X + 1, 1152 >> 8)
+            -- Advance camera & player to page 4 (X=1344, building windows for Purple Flyer $04).
+            -- The windows (X 1328 on) must be on the screen: the others stay shut.
+            write(CAMERA_X, 1232 & 255); write(CAMERA_X + 1, 1232 >> 8)
+            write(PLAYER_X, 1344 & 255); write(PLAYER_X + 1, 1344 >> 8)
             write(PLAYER_FEET, 432 & 255); write(PLAYER_Y_HI, 432 >> 8)
             phaseFrame = frame
             phase = "s2_flyer"
@@ -219,7 +220,7 @@ emu.addEventCallback(function()
                 end
             end
         end
-        if sawFlyer or frame > phaseFrame + 360 then
+        if sawFlyer or frame > phaseFrame + 660 then  -- the camera takes about 300 to arrive
             if not check(sawFlyer, "Purple Flyer should finish its straight-drop check on page 4") then return end
             -- Advance to page 6 (X=1664, Big Man $0A)
             write(CAMERA_X, 0); write(CAMERA_X + 1, 6)
